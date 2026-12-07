@@ -110,6 +110,11 @@ router.post('/:slug', formSubmissionLimiter, async (req: Request, res: Response)
       formData[key.slice(0, 100)] = String(value).slice(0, 2048);
     }
 
+    if (Object.keys(formData).length === 0) {
+      res.status(400).json({ error: 'Пустая форма' });
+      return;
+    }
+
     // Hash IP for privacy
     const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim()
       || req.socket.remoteAddress || '';
@@ -117,13 +122,6 @@ router.post('/:slug', formSubmissionLimiter, async (req: Request, res: Response)
       .update(ip + new Date().toISOString().slice(0, 10))
       .digest('hex')
       .slice(0, 16);
-
-    if (Object.keys(formData).length === 0) {
-      const origin = req.headers.origin || req.headers.referer || 'unknown';
-      logger.warn('Empty form submission rejected', { slug, origin, formName, ip: hashedIp });
-      res.status(400).json({ error: 'Пустая форма' });
-      return;
-    }
 
     // Dedup: reject duplicate submissions within 30s (same slug + IP + data hash)
     const dedupKey = crypto.createHash('sha256')

@@ -28,6 +28,30 @@ const NGINX_SITES_AVAILABLE = '/etc/nginx/sites-available';
 const NGINX_SITES_ENABLED = '/etc/nginx/sites-enabled';
 const NGINX_CANONICAL_HOSTS_MAP = '/etc/nginx/conf.d/vibe-canonical-hosts.map';
 const SERVER_IP = config.serverIp;
+const SERVER_IPV6 = process.env.SERVER_IPV6 || '2a01:230:4:693::2';
+
+function normalizeIpv6(addr: string): string {
+  try {
+    return new URL(`http://[${addr.trim()}]`).hostname.slice(1, -1).toLowerCase();
+  } catch {
+    return addr.trim().toLowerCase();
+  }
+}
+
+const NORMALIZED_SERVER_IPV6 = normalizeIpv6(SERVER_IPV6);
+
+/**
+ * Return any AAAA records pointing to a server other than ours.
+ * Let's Encrypt prefers IPv6 when AAAA exists, so registrar parking AAAA records break HTTP-01.
+ */
+async function getForeignIpv6(hostname: string): Promise<string[]> {
+  try {
+    const addresses = (await dns.promises.resolve(hostname, 'AAAA')) as string[];
+    return addresses.filter((ip: string) => normalizeIpv6(ip) !== NORMALIZED_SERVER_IPV6);
+  } catch {
+    return [];
+  }
+}
 
 export async function syncCanonicalHostMap(options: { excludeHostnames?: string[] } = {}): Promise<void> {
   const excludeHostnames = new Set((options.excludeHostnames || []).map(hostname => hostname.toLowerCase()));
@@ -64,18 +88,6 @@ async function checkARecord(hostname: string): Promise<boolean> {
 }
 
 /**
- * Check if a hostname resolves to any A record at all.
- */
-async function hasARecord(hostname: string): Promise<boolean> {
-  try {
-    const addresses = await dns.promises.resolve4(hostname);
-    return addresses.length > 0;
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Generate Nginx server block config for a custom domain.
  */
 function generateNginxConfig(hostname: string, slug: string, ssl: boolean, includeWww = true): string {
@@ -87,7 +99,7 @@ function generateNginxConfig(hostname: string, slug: string, ssl: boolean, inclu
     // HTTP-only config for certbot challenge + serving site
     return `# Custom domain: ${hostname} -> ${slug}
 server {
-    listen 80;
+    listen ${SERVER_IP}:80;
     listen [::]:80;
     server_name ${serverNames};
 
@@ -109,7 +121,7 @@ server {
   const wwwBlock = includeWww ? `
 # www -> non-www redirect (HTTPS)
 server {
-    listen 443 ssl http2;
+    listen ${SERVER_IP}:443 ssl http2;
     listen [::]:443 ssl http2;
     server_name ${wwwHostname};
 
@@ -124,7 +136,7 @@ server {
 
   return `# Custom domain: ${hostname} -> ${slug}
 server {
-    listen 443 ssl http2;
+    listen ${SERVER_IP}:443 ssl http2;
     listen [::]:443 ssl http2;
     server_name ${hostname};
 
@@ -184,7 +196,7 @@ server {
 }
 ${wwwBlock}
 server {
-    listen 80;
+    listen ${SERVER_IP}:80;
     listen [::]:80;
     server_name ${serverNames};
 
@@ -229,7 +241,7 @@ export async function provisionDomain(domainId: string): Promise<{ success: bool
       data: { sslStatus: 'PROVISIONING' },
     });
 
-    // Step 1: Check A record
+    // Step 1: Check A record and guard against foreign AAAA (IPv6) records
     const aRecordOk = await checkARecord(hostname);
     if (!aRecordOk) {
       await prisma.domain.update({
@@ -239,6 +251,18 @@ export async function provisionDomain(domainId: string): Promise<{ success: bool
       return {
         success: false,
         error: `A-запись домена ${hostname} не указывает на ${SERVER_IP}. Обновите DNS.`,
+      };
+    }
+
+    const foreignIpv6 = await getForeignIpv6(hostname);
+    if (foreignIpv6.length > 0) {
+      await prisma.domain.update({
+        where: { id: domainId },
+        data: { sslStatus: 'FAILED' },
+      });
+      return {
+        success: false,
+        error: `У домена ${hostname} указана AAAA-запись (IPv6) на другой сервер (${foreignIpv6.join(', ')}). Удалите AAAA-запись у регистратора и нажмите «Повторить SSL».`,
       };
     }
 
@@ -255,30 +279,35 @@ export async function provisionDomain(domainId: string): Promise<{ success: bool
     runCommand('systemctl', ['reload', 'nginx']);
 
     // Step 3: Issue SSL certificate
-    // Only include www subdomain if it resolves (many users don't configure www)
-    const wwwResolves = await hasARecord(`www.${hostname}`);
+    // Only include www subdomain if it resolves to our server IP without foreign AAAA records
+    const wwwResolves = (await checkARecord(`www.${hostname}`))
+      && (await getForeignIpv6(`www.${hostname}`)).length === 0;
+    fs.mkdirSync('/var/www/certbot', { recursive: true });
     const certbotArgs = [
-      '--nginx',
+      'certonly',
+      '--webroot',
+      '-w', '/var/www/certbot',
       '-d', hostname,
       ...(wwwResolves ? ['-d', `www.${hostname}`] : []),
       '--non-interactive',
       '--agree-tos',
       '--email', 'admin@hostingvibe.ru',
-      '--redirect',
+      '--keep-until-expiring',
+      '--expand',
+      '--deploy-hook', 'systemctl reload nginx',
     ];
     logger.info(`Certbot for ${hostname} (www=${wwwResolves}):`, { args: certbotArgs });
     const certOutput = runCommand('certbot', certbotArgs, 120000);
     logger.info(`Certbot for ${hostname} done:`, { stdout: certOutput });
 
-    // Step 4: Write full HTTPS config (overwrite certbot's version with ours)
+    // Step 4: Write full HTTPS config
     fs.writeFileSync(confPath, generateNginxConfig(hostname, slug, true, wwwResolves));
-    await syncCanonicalHostMap();
 
-    // Test and reload
+    // Test and reload HTTPS config before marking ACTIVE
     runCommand('nginx', ['-t']);
     runCommand('systemctl', ['reload', 'nginx']);
 
-    // Step 5: Update DB
+    // Step 5: Update DB and sync canonical redirect map
     await prisma.domain.update({
       where: { id: domainId },
       data: {
@@ -286,6 +315,9 @@ export async function provisionDomain(domainId: string): Promise<{ success: bool
         sslExpiresAt: new Date(Date.now() + 90 * 24 * 60 * 60 * 1000), // ~90 days
       },
     });
+    await syncCanonicalHostMap();
+    runCommand('nginx', ['-t']);
+    runCommand('systemctl', ['reload', 'nginx']);
 
     logger.info(`Domain provisioned: ${hostname} -> ${slug}`);
     return { success: true };

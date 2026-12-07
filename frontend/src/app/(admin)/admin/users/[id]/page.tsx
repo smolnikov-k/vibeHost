@@ -16,17 +16,26 @@ export default function AdminUserDetailPage() {
   const [loading, setLoading] = useState(true);
   const [updating, setUpdating] = useState(false);
   const [storageInput, setStorageInput] = useState('');
+  const [creditsInput, setCreditsInput] = useState('0');
+  const [nameInput, setNameInput] = useState('');
   const [confirmPlan, setConfirmPlan] = useState(false);
   const [confirmBan, setConfirmBan] = useState(false);
+  const [confirmAdmin, setConfirmAdmin] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const userId = params.id as string;
 
+  const applyUserData = (data: any) => {
+    setUser(data);
+    setStorageInput(String(Math.round(Number(data.storageLimit) / 1024 / 1024)));
+    setCreditsInput(String(data.aiCredits ?? 0));
+    setNameInput(data.displayName || '');
+  };
+
   useEffect(() => {
     api.getAdminUserDetail(userId)
-      .then((data) => {
-        setUser(data);
-        setStorageInput(String(Math.round(Number(data.storageLimit) / 1024 / 1024)));
-      })
+      .then(applyUserData)
       .catch(() => router.push('/admin/users'))
       .finally(() => setLoading(false));
   }, [userId, router]);
@@ -67,6 +76,72 @@ export default function AdminUserDetailPage() {
       setUser(updated);
     } catch { /* */ }
     setUpdating(false);
+  };
+
+  const handleCreditsChange = async () => {
+    const val = parseInt(creditsInput, 10);
+    if (isNaN(val) || val < 0) return;
+    setUpdating(true);
+    setActionError(null);
+    try {
+      await api.updateAdminUser(userId, { aiCredits: val });
+      applyUserData(await api.getAdminUserDetail(userId));
+    } catch (e: any) {
+      setActionError(e?.message || 'Ошибка сохранения кредитов');
+    }
+    setUpdating(false);
+  };
+
+  const handleNameChange = async () => {
+    setUpdating(true);
+    setActionError(null);
+    try {
+      await api.updateAdminUser(userId, { displayName: nameInput.trim() || null });
+      applyUserData(await api.getAdminUserDetail(userId));
+    } catch (e: any) {
+      setActionError(e?.message || 'Ошибка сохранения имени');
+    }
+    setUpdating(false);
+  };
+
+  const handleToggleVerified = async () => {
+    if (!user) return;
+    setUpdating(true);
+    setActionError(null);
+    try {
+      await api.updateAdminUser(userId, { emailVerified: !user.emailVerified });
+      applyUserData(await api.getAdminUserDetail(userId));
+    } catch (e: any) {
+      setActionError(e?.message || 'Ошибка изменения статуса email');
+    }
+    setUpdating(false);
+  };
+
+  const handleToggleAdmin = async () => {
+    if (!user) return;
+    setUpdating(true);
+    setActionError(null);
+    try {
+      await api.updateAdminUser(userId, { isAdmin: !user.isAdmin });
+      applyUserData(await api.getAdminUserDetail(userId));
+    } catch (e: any) {
+      setActionError(e?.message || 'Ошибка изменения прав админа');
+    }
+    setUpdating(false);
+    setConfirmAdmin(false);
+  };
+
+  const handleDeleteUser = async () => {
+    setUpdating(true);
+    setActionError(null);
+    try {
+      await api.deleteAdminUser(userId);
+      router.push('/admin/users');
+    } catch (e: any) {
+      setActionError(e?.message || 'Не удалось удалить пользователя');
+      setUpdating(false);
+      setConfirmDelete(false);
+    }
   };
 
   function formatDate(d: string) {
@@ -184,6 +259,70 @@ export default function AdminUserDetailPage() {
             </button>
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center gap-3 mt-4 pt-4 border-t border-gray-700">
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-400">AI-кредиты:</span>
+            <input
+              type="number"
+              min={0}
+              value={creditsInput}
+              onChange={(e) => setCreditsInput(e.target.value)}
+              className="w-24 px-3 py-2 rounded-lg bg-gray-900 border border-gray-700 text-sm text-white focus:border-emerald-500 outline-none"
+            />
+            <button
+              onClick={handleCreditsChange}
+              disabled={updating}
+              className="px-3 py-2 rounded-lg text-sm font-medium bg-gray-700 text-gray-300 hover:bg-gray-600 disabled:opacity-50"
+            >
+              Сохранить
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-gray-400">Имя:</span>
+            <input
+              type="text"
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              className="w-40 px-3 py-2 rounded-lg bg-gray-900 border border-gray-700 text-sm text-white focus:border-emerald-500 outline-none"
+              placeholder="Имя"
+            />
+            <button
+              onClick={handleNameChange}
+              disabled={updating}
+              className="px-3 py-2 rounded-lg text-sm font-medium bg-gray-700 text-gray-300 hover:bg-gray-600 disabled:opacity-50"
+            >
+              Сохранить
+            </button>
+          </div>
+
+          <button
+            onClick={handleToggleVerified}
+            disabled={updating}
+            className="px-3 py-2 rounded-lg text-sm font-medium bg-gray-700 text-gray-200 hover:bg-gray-600 disabled:opacity-50"
+          >
+            {user.emailVerified ? 'Снять отметку Email' : 'Подтвердить Email'}
+          </button>
+
+          <button
+            onClick={() => setConfirmAdmin(true)}
+            disabled={updating}
+            className="px-3 py-2 rounded-lg text-sm font-medium bg-gray-700 text-amber-300 hover:bg-gray-600 disabled:opacity-50"
+          >
+            {user.isAdmin ? 'Снять Admin' : 'Выдать Admin'}
+          </button>
+
+          <button
+            onClick={() => setConfirmDelete(true)}
+            disabled={updating || user.isAdmin}
+            title={user.isAdmin ? 'Сначала снимите права администратора' : 'Удалить пользователя'}
+            className="px-3 py-2 rounded-lg text-sm font-medium bg-red-600/20 text-red-400 border border-red-500/30 hover:bg-red-600/30 disabled:opacity-40 ml-auto"
+          >
+            Удалить пользователя
+          </button>
+        </div>
+        {actionError && <p className="text-xs text-red-400 mt-3">{actionError}</p>}
       </div>
 
       {/* Projects */}
@@ -329,6 +468,28 @@ export default function AdminUserDetailPage() {
         message={user.isBanned ? 'Разбанить этого пользователя?' : 'Забанить этого пользователя?'}
         confirmLabel={user.isBanned ? 'Разбанить' : 'Забанить'}
         variant={user.isBanned ? 'default' : 'danger'}
+        loading={updating}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmAdmin}
+        onConfirm={handleToggleAdmin}
+        onCancel={() => setConfirmAdmin(false)}
+        title={user.isAdmin ? 'Снять права администратора' : 'Выдать права администратора'}
+        message={`${user.email}: ${user.isAdmin ? 'лишить доступа к админке' : 'предоставить полный доступ к админке'}?`}
+        confirmLabel="Подтвердить"
+        variant="warning"
+        loading={updating}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmDelete}
+        onConfirm={handleDeleteUser}
+        onCancel={() => setConfirmDelete(false)}
+        title="Удалить пользователя"
+        message={`Удалить аккаунт ${user.email} и все его проекты (${user.projects?.length || 0}) без возможности восстановления?`}
+        confirmLabel="Удалить навсегда"
+        variant="danger"
         loading={updating}
       />
     </div>

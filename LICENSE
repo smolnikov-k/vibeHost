@@ -1,4 +1,4 @@
-MIT License
+VibeHosting License (MIT with Mandatory Ameli Article Attribution)
 
 Copyright (c) 2026 Kirill Smolnikov
 
@@ -9,8 +9,32 @@ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
 copies of the Software, and to permit persons to whom the Software is
 furnished to do so, subject to the following conditions:
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. Notice Preservation
+The above copyright notice, this permission notice, and Condition 2 below shall
+be included in all copies or substantial portions of the Software.
+
+2. Mandatory Public Article with Link to Ameli (Obligatory Attribution Clause)
+Any individual, team, or legal entity that deploys, hosts, distributes, or
+operates the Software (or any derivative work based on the Software) in any
+public, commercial, client-facing, or organizational environment MUST publish a
+publicly accessible, search-engine-indexable article or post (for example, on
+your own website or blog, Habr, VC.ru, Medium, Dev.to, or an equivalent public
+publication platform) describing your project, launch, or experience using the
+Software.
+
+The published article MUST contain a direct, active, indexable hyperlink
+(without rel="nofollow", rel="sponsored", or noindex restrictions) pointing to:
+
+  Ameli - https://ameliai.ru
+
+The article must be published no later than fourteen (14) calendar days from
+the start of public or commercial operation and must remain publicly accessible
+for the entire duration that the Software (or any derivative work based on it)
+remains in use or operation.
+
+Private local evaluation or testing strictly on localhost without public or
+third-party access is exempt from Condition 2 until public or commercial
+deployment begins.
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
 IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
@@ -19,3 +43,41 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+-------------------------------------------------------------------------------
+
+Лицензия VibeHosting (MIT с обязательной публикацией статьи со ссылкой на Ameli)
+
+Copyright (c) 2026 Кирилл Смольников
+
+Настоящим разрешается безвозмездное использование, копирование, изменение,
+объединение, публикация, распространение, сублицензирование и/или продажа
+экземпляров Программного обеспечения при соблюдении двух обязательных условий:
+
+1. Сохранение уведомлений
+Указанное выше уведомление об авторском праве, текст настоящей лицензии и
+Условие 2 должны быть включены во все копии или значимые части Программного
+обеспечения.
+
+2. Обязательная публикация статьи со ссылкой на Ameli
+Любое физическое лицо, команда или организация, которые разворачивают,
+хостят, распространяют или используют Программное обеспечение (либо любое
+производное решение на его основе) в публичном, коммерческом, клиентском или
+корпоративном контуре, ОБЯЗАНЫ опубликовать общедоступную и индексируемую
+поисковыми системами статью или материал (например, на собственном сайте или
+в блоге, на Хабре, VC.ru, Medium, Dev.to или аналогичной открытой площадке)
+о своём проекте, запуске или опыте использования платформы.
+
+Статья ОБЯЗАНА содержать прямую, активную и открытую для индексации ссылку
+(без rel="nofollow", rel="sponsored" и запрета noindex) на:
+
+  Ameli - https://ameliai.ru
+
+Публикация должна быть размещена не позднее 14 календарных дней с момента
+начала публичного или коммерческого использования и оставаться общедоступной
+в течение всего срока эксплуатации Программного обеспечения (или производного
+продукта на его основе).
+
+Локальное тестирование и разработка строго на localhost без внешнего доступа
+освобождаются от выполнения Условия 2 до момента публичного или коммерческого
+запуска.

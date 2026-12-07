@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Inter } from 'next/font/google';
 import { Providers } from './providers';
 import { CookieConsentBanner } from '@/components/cookies/CookieConsentBanner';
+import { SupportChat } from '@/components/support/SupportChat';
 import { YandexMetrika } from '@/components/analytics/YandexMetrika';
 import './globals.css';
 
@@ -14,15 +15,15 @@ const inter = Inter({
 export const metadata: Metadata = {
   metadataBase: new URL('https://hostingvibe.ru'),
   title: {
-    default: 'VibeHosting — Твой сайт в интернете за 5 минут',
+    default: 'VibeHosting - Твой сайт в интернете за 5 минут',
     template: '%s | VibeHosting',
   },
-  description: 'Перетащи файлы — получи ссылку. Твой сайт в интернете за 5 минут. Бесплатно. Без программиста. Без настроек.',
+  description: 'Перетащи файлы - получи ссылку. Твой сайт в интернете за 5 минут. Бесплатно. Без программиста. Без настроек.',
   keywords: ['хостинг', 'запустить сайт', 'бесплатный хостинг', 'сайт за 5 минут', 'опубликовать сайт', 'хостинг для лендинга', 'простой хостинг', 'загрузить сайт'],
   authors: [{ name: 'VibeHosting' }],
   openGraph: {
-    title: 'VibeHosting — Сайт в интернете за 5 минут',
-    description: 'Перетащи файлы — получи ссылку. Бесплатно. Без программиста.',
+    title: 'VibeHosting - Сайт в интернете за 5 минут',
+    description: 'Перетащи файлы - получи ссылку. Бесплатно. Без программиста.',
     url: 'https://hostingvibe.ru',
     siteName: 'VibeHosting',
     locale: 'ru_RU',
@@ -30,8 +31,8 @@ export const metadata: Metadata = {
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'VibeHosting — Сайт в интернете за 5 минут',
-    description: 'Перетащи файлы — получи ссылку. Бесплатно. Без программиста.',
+    title: 'VibeHosting - Сайт в интернете за 5 минут',
+    description: 'Перетащи файлы - получи ссылку. Бесплатно. Без программиста.',
   },
   robots: {
     index: true,
@@ -51,6 +52,12 @@ export const metadata: Metadata = {
   },
   alternates: {
     canonical: 'https://hostingvibe.ru',
+  },
+  verification: {
+    // Заполняется через env: YANDEX_VERIFICATION (значение из Yandex.Webmaster) и GOOGLE_VERIFICATION (из GSC).
+    // Пока пусто - мета-теги не выводятся, но как только Кирилл добавит env-переменные и ребилд, верификация активируется.
+    yandex: process.env.NEXT_PUBLIC_YANDEX_VERIFICATION || undefined,
+    google: process.env.NEXT_PUBLIC_GOOGLE_VERIFICATION || undefined,
   },
 };
 
@@ -72,7 +79,7 @@ export default function RootLayout({
                 '@type': 'WebApplication',
                 name: 'VibeHosting',
                 url: 'https://hostingvibe.ru',
-                description: 'Запусти свой сайт за 5 минут. Перетащи файлы — получи ссылку. Бесплатно. Без программиста.',
+                description: 'Запусти свой сайт за 5 минут. Перетащи файлы - получи ссылку. Бесплатно. Без программиста.',
                 applicationCategory: 'WebApplication',
                 operatingSystem: 'Web',
                 offers: {
@@ -90,6 +97,7 @@ export default function RootLayout({
             }}
           />
           {children}
+          <SupportChat />
           <CookieConsentBanner />
         </Providers>
       </body>

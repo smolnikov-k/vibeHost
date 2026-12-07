@@ -24,6 +24,20 @@ function NewProjectContent() {
   const [loading, setLoading] = useState(false);
   const [projectId, setProjectId] = useState<string | null>(null);
 
+  // Ameli generation state
+  const [createMode, setCreateMode] = useState<'ameli' | 'zip'>('ameli');
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiMode, setAiMode] = useState<'pro' | 'flash'>('pro');
+  const [metrikaId, setMetrikaId] = useState('');
+  const [generating, setGenerating] = useState(false);
+
+  const AI_TEMPLATES = [
+    { label: 'Лендинг услуг', prompt: 'Современный лендинг для локального сервиса с услугами, ценами, отзывами и формой заявки.' },
+    { label: 'Визитка / портфолио', prompt: 'Минималистичный сайт-визитка специалиста: обо мне, кейсы, контакты и форма обратной связи.' },
+    { label: 'Кафе или магазин', prompt: 'Стильный сайт для кафе или небольшого магазина с меню/каталогом, адресом и кнопкой заказа.' },
+    { label: 'Квиз-заявка', prompt: 'Интерактивный квиз из 3 вопросов для подбора услуги и сбора заявок в Telegram.' },
+  ];
+
   // Upload state
   const [file, setFile] = useState<File | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -152,6 +166,24 @@ function NewProjectContent() {
     }
   };
 
+
+  const handleGenerateWithAmeli = async () => {
+    if (!projectId || !aiPrompt.trim()) return;
+    setGenerating(true);
+    setError('');
+    try {
+      await api.generateSiteWithAmeli(projectId, {
+        prompt: aiPrompt.trim(),
+        mode: aiMode,
+        metrikaId: metrikaId.trim() || undefined,
+      });
+      router.push(`/projects/${projectId}?tab=ameli`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось запустить Ameli');
+      setGenerating(false);
+    }
+  };
+
   const handleUpload = async () => {
     if (!file || !projectId) return;
     setUploading(true);
@@ -184,7 +216,7 @@ function NewProjectContent() {
             </div>
             <Link
               href="/billing"
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 text-white text-sm font-medium hover:bg-emerald-600 transition-colors whitespace-nowrap"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-600 transition-colors whitespace-nowrap"
             >
               <Sparkles className="w-3.5 h-3.5" />
               PRO — 386 ₽/мес
@@ -268,7 +300,7 @@ function NewProjectContent() {
               <button
                 type="submit"
                 disabled={loading || slugStatus !== 'available'}
-                className="w-full py-2.5 rounded-lg bg-emerald-500 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="w-full py-2.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {loading && <Loader2 className="w-4 h-4 animate-spin" />}
                 Создать проект
@@ -277,9 +309,118 @@ function NewProjectContent() {
           </div>
         ) : (
           <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-5 sm:p-8">
+            <div className="flex gap-2 mb-6 p-1 rounded-xl bg-gray-100 dark:bg-gray-800">
+              <button
+                type="button"
+                onClick={() => { setCreateMode('ameli'); setError(''); }}
+                className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-1.5 ${
+                  createMode === 'ameli'
+                    ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-xs'
+                    : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
+                }`}
+              >
+                <Sparkles className="w-4 h-4 text-emerald-500" />
+                Создать сайт с Ameli
+              </button>
+              <button
+                type="button"
+                onClick={() => { setCreateMode('zip'); setError(''); }}
+                className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-colors flex items-center justify-center gap-1.5 ${
+                  createMode === 'zip'
+                    ? 'bg-white dark:bg-gray-900 text-gray-900 dark:text-white shadow-xs'
+                    : 'text-gray-500 dark:text-gray-400 hover:text-gray-700'
+                }`}
+              >
+                <FileArchive className="w-4 h-4 text-emerald-500" />
+                Загрузить архив
+              </button>
+            </div>
+
+            {createMode === 'ameli' ? (
+              <div>
+                <h1 className="text-xl font-bold text-gray-900 dark:text-white mb-2">Создай сайт с Ameli</h1>
+                <p className="text-sm text-gray-500 dark:text-gray-400 mb-4">
+                  Опишите идею - Ameli соберёт готовый сайт с формой заявок, SEO и адаптивной вёрсткой.
+                </p>
+
+                {error && (
+                  <div className="mb-4 p-3 rounded-lg bg-red-50 dark:bg-red-950 border border-red-100 dark:border-red-800 text-sm text-red-600 dark:text-red-400">
+                    {error}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-1.5 mb-3">
+                  {AI_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.label}
+                      type="button"
+                      onClick={() => setAiPrompt(tpl.prompt)}
+                      className="text-xs px-2.5 py-1 rounded-full border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:border-emerald-400 hover:text-emerald-600 transition-colors"
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+
+                <textarea
+                  value={aiPrompt}
+                  onChange={(e) => setAiPrompt(e.target.value)}
+                  rows={4}
+                  placeholder="Например: Лендинг для студии детейлинга в Казани. Услуги, прайс, галерея работ, форма записи в Telegram..."
+                  className="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3.5 py-2.5 text-sm text-gray-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500 mb-4"
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-5">
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+                      Режим генерации
+                    </label>
+                    <select
+                      value={aiMode}
+                      onChange={(e) => setAiMode(e.target.value as 'pro' | 'flash')}
+                      className="w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
+                    >
+                      <option value="pro">Профи - 3 кредита</option>
+                      <option value="flash">Быстро - 1 кредит</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
+                      Яндекс Метрика (необязательно)
+                    </label>
+                    <input
+                      type="text"
+                      value={metrikaId}
+                      onChange={(e) => setMetrikaId(e.target.value.replace(/\D/g, ''))}
+                      placeholder="Например: 107147478"
+                      className="w-full rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 px-3 py-2 text-sm text-gray-900 dark:text-white"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleGenerateWithAmeli}
+                  disabled={!aiPrompt.trim() || generating}
+                  className="w-full py-2.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                >
+                  {generating ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                  {generating ? 'Запускаем Ameli...' : 'Создать сайт с Ameli'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => router.push(`/projects/${projectId}`)}
+                  className="w-full mt-2 py-2 text-sm text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-300 transition-colors"
+                >
+                  Сделаю позже
+                </button>
+              </div>
+            ) : (
+              <div>
             <h1 className="text-xl font-bold text-gray-900 dark:text-white mb-2">Загрузи сайт</h1>
             <p className="text-sm text-gray-500 dark:text-gray-400 mb-6">
-              ZIP или TAR.GZ архив. Внутри должен быть index.html или package.json.
+              ZIP или TAR.GZ архив. Внутри должен быть index.html или package.json - при ошибке Ameli поможет починить архив в 1 клик.
             </p>
 
             {error && (
@@ -336,7 +477,7 @@ function NewProjectContent() {
             <button
               onClick={handleUpload}
               disabled={!file || uploading}
-              className="w-full mt-6 py-2.5 rounded-lg bg-emerald-500 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="w-full mt-6 py-2.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {uploading && <Loader2 className="w-4 h-4 animate-spin" />}
               {uploading ? 'Загружаем...' : 'Загрузить и опубликовать'}
@@ -348,6 +489,8 @@ function NewProjectContent() {
             >
               Загружу позже
             </button>
+              </div>
+            )}
           </div>
         )}
       </div>

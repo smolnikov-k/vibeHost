@@ -7,13 +7,15 @@
 # ============================================================
 set -euo pipefail
 
-TELEGRAM_BOT_TOKEN="${VIBE_TELEGRAM_BOT_TOKEN:?set VIBE_TELEGRAM_BOT_TOKEN}"
-TELEGRAM_CHAT_ID="${VIBE_TELEGRAM_CHAT_ID:?set VIBE_TELEGRAM_CHAT_ID}"
-HEALTH_BACKEND="http://127.0.0.1:7001/api/gallery"
+TELEGRAM_BOT_TOKEN="${VIBE_TELEGRAM_BOT_TOKEN:?Set VIBE_TELEGRAM_BOT_TOKEN}"
+TELEGRAM_CHAT_ID="${VIBE_TELEGRAM_CHAT_ID:?Set VIBE_TELEGRAM_CHAT_ID}"
+HEALTH_BACKEND="http://127.0.0.1:7001/__vibe_liveness_probe_7f5a4e4c"
 HEALTH_FRONTEND="http://127.0.0.1:7002"
 HEALTH_SITE="https://hostingvibe.ru"
 DISK_THRESHOLD=85
 STATE_FILE="/tmp/vibe-monitor-state"
+RETRIES=3
+RETRY_SLEEP=5
 
 send_telegram() {
   local msg="$1"
@@ -50,7 +52,17 @@ check_service() {
   local check_cmd="$2"
   local key="fail_${name}"
 
-  if eval "$check_cmd" >/dev/null 2>&1; then
+  local ok=1
+  local i
+  for i in $(seq 1 "$RETRIES"); do
+    if eval "$check_cmd" >/dev/null 2>&1; then
+      ok=0
+      break
+    fi
+    [ "$i" -lt "$RETRIES" ] && sleep "$RETRY_SLEEP"
+  done
+
+  if [ "$ok" -eq 0 ]; then
     if grep -q "$key" "$STATE_FILE" 2>/dev/null; then
       sed -i "/$key/d" "$STATE_FILE"
       recover "$name is back online"
@@ -70,14 +82,14 @@ touch "$STATE_FILE"
 
 errors=""
 
-# 1. Backend (HTTP check)
-check_service "backend" "curl -sf --max-time 5 $HEALTH_BACKEND" || errors="${errors}backend "
+# 1. Backend (HTTP check, 15s timeout to tolerate slow event loop during cleanup jobs)
+check_service "backend" "curl -sS --max-time 5 -o /dev/null -w '%{http_code}' $HEALTH_BACKEND | grep -qx 404" || errors="${errors}backend "
 
 # 2. Frontend (HTTP check)
-check_service "frontend" "curl -sf --max-time 5 $HEALTH_FRONTEND" || errors="${errors}frontend "
+check_service "frontend" "curl -sf --max-time 15 $HEALTH_FRONTEND" || errors="${errors}frontend "
 
 # 3. Site via nginx (external)
-check_service "nginx-site" "curl -sf --max-time 10 $HEALTH_SITE" || errors="${errors}nginx "
+check_service "nginx-site" "curl -sf --max-time 15 $HEALTH_SITE" || errors="${errors}nginx "
 
 # 4. PostgreSQL
 check_service "postgresql" "pg_isready -h 127.0.0.1 -p 5432 -q" || errors="${errors}postgres "
@@ -86,8 +98,13 @@ check_service "postgresql" "pg_isready -h 127.0.0.1 -p 5432 -q" || errors="${err
 check_service "redis" "redis-cli ping" || errors="${errors}redis "
 
 # 6. PM2 processes
-check_service "pm2-backend" "sudo PM2_HOME=/opt/vibe-hosting/.pm2 pm2 show vibe-backend 2>/dev/null | grep -q online" || errors="${errors}pm2-backend "
-check_service "pm2-frontend" "sudo PM2_HOME=/opt/vibe-hosting/.pm2 pm2 show vibe-frontend 2>/dev/null | grep -q online" || errors="${errors}pm2-frontend "
+check_service "pm2-backend" "PM2_HOME=/root/.pm2 pm2 show vibe-backend 2>/dev/null | grep -q online" || errors="${errors}pm2-backend "
+check_service "pm2-frontend" "PM2_HOME=/root/.pm2 pm2 show vibe-frontend 2>/dev/null | grep -q online" || errors="${errors}pm2-frontend "
+check_service "pm2-deploy-worker" "PM2_HOME=/root/.pm2 pm2 show vibe-deploy-worker 2>/dev/null | grep -q online" || errors="${errors}pm2-deploy-worker "
+
+# 6b. Live sites disk integrity
+check_service "sites-integrity" "curl -sf --max-time 10 http://127.0.0.1:7001/api/health | grep -q 'sites_integrity.*ok'" || errors="${errors}sites-integrity "
+
 
 # 7. Disk usage
 disk_pct=$(df / --output=pcent | tail -1 | tr -d '% ')

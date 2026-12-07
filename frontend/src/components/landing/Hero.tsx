@@ -173,7 +173,7 @@ export function Hero() {
                 <p id={dropzoneHintId} className="text-sm text-gray-400 dark:text-gray-400 mb-5">
                   ZIP/TAR.GZ архив или ссылку на GitHub. Нажмите Enter или пробел для перехода к регистрации.
                 </p>
-                <div className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-500 text-white font-semibold hover:bg-emerald-600 transition-all shadow-lg shadow-emerald-500/25 group-hover:shadow-xl">
+                <div className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-emerald-700 text-white font-semibold hover:bg-emerald-600 transition-all shadow-lg shadow-emerald-500/25 group-hover:shadow-xl">
                   Загрузить файл
                   <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
                 </div>

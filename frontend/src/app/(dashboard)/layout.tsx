@@ -7,7 +7,7 @@ import { animate } from 'animejs';
 import { AuthProvider, useAuth } from '@/lib/auth';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { ToastContainer } from '@/components/ToastContainer';
-import { Zap, FolderOpen, Settings, LogOut, Loader2, CreditCard, Globe, Shield, MessageCircle, AlertTriangle } from 'lucide-react';
+import { Zap, FolderOpen, Settings, LogOut, Loader2, CreditCard, Globe, Shield, MessageCircle, AlertTriangle, Gift } from 'lucide-react';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 
 function DashboardShell({ children }: { children: React.ReactNode }) {
@@ -21,6 +21,18 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
       router.push('/login');
     }
   }, [loading, user, router]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('ym_reg') === '1') {
+      if (typeof window.ym === 'function') {
+        window.ym(107147478, 'reachGoal', 'registration');
+      }
+      url.searchParams.delete('ym_reg');
+      window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  }, []);
 
   // Refresh user data on every navigation and when tab regains focus
   useEffect(() => {
@@ -70,8 +82,8 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900">
       {/* Top nav */}
-      <header className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 sticky top-0 z-40">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between">
+      <header className="bg-white dark:bg-gray-900 border-b border-gray-200 dark:border-gray-700 sticky top-0 z-40 overflow-x-hidden">
+        <div className="max-w-6xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-1 sm:gap-2">
           <Link href="/projects" className="flex items-center gap-2">
             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-emerald-400 to-green-500 flex items-center justify-center">
               <Zap className="w-4 h-4 text-white" />
@@ -79,7 +91,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             <span className="text-sm font-bold text-gray-900 dark:text-white">
               Vibe<span className="text-emerald-500">Hosting</span>
             </span>
-            <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-700 rounded-full px-1.5 py-0.5 leading-none">Beta</span>
+            <span className="hidden md:inline-block text-[10px] font-semibold uppercase tracking-wider text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950 border border-emerald-200 dark:border-emerald-700 rounded-full px-1.5 py-0.5 leading-none">Beta</span>
           </Link>
 
           <nav className="flex items-center gap-1">
@@ -105,6 +117,13 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
               <span className="hidden sm:inline">Тариф</span>
             </Link>
             <Link
+              href="/referral"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm text-gray-600 dark:text-gray-300 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition-colors"
+            >
+              <Gift className="w-4 h-4" />
+              <span className="hidden sm:inline">Реферал</span>
+            </Link>
+            <Link
               href="/settings"
               className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm text-gray-600 dark:text-gray-300 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition-colors"
             >
@@ -124,19 +143,18 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
 
           <div className="flex items-center gap-4">
             <ThemeToggle />
-            <a
-              href="https://t.me/suuportvibebot"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-gray-500 dark:text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition-colors"
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('vh:open-support-chat'))}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs text-gray-500 dark:text-gray-400 hover:text-emerald-600 hover:bg-emerald-50 dark:hover:bg-emerald-950 transition-colors cursor-pointer"
               title="Поддержка"
             >
               <MessageCircle className="w-4 h-4" />
               <span className="hidden sm:inline">Поддержка</span>
-            </a>
+            </button>
 
-            {/* Plan badge */}
-            <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
+            {/* Plan badge - hidden on small screens, FREE-плэн всё равно по умолчанию */}
+            <span className={`hidden sm:inline-block text-xs font-bold px-2 py-0.5 rounded-full whitespace-nowrap ${
               user.plan === 'PRO'
                 ? 'bg-gradient-to-r from-emerald-500 to-green-500 text-white'
                 : 'bg-gray-100 dark:bg-gray-700 text-gray-500 dark:text-gray-400'

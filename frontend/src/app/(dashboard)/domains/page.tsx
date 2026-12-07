@@ -17,7 +17,7 @@ const sslBadge: Record<string, { color: string; label: string }> = {
   EXPIRED: { color: 'bg-orange-100 dark:bg-orange-900 text-orange-700 dark:text-orange-300', label: 'SSL истёк' },
 };
 
-const SERVER_IP = '203.0.113.10';
+const SERVER_IP = process.env.NEXT_PUBLIC_SERVER_IP || '203.0.113.10';
 
 interface RegistrarGuide {
   name: string;
@@ -163,7 +163,7 @@ function DnsGuide({ domain, copied, copyToClipboard }: {
         {/* Step 1: Where to go */}
         <div className="space-y-4">
           <div className="flex gap-3">
-            <div className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500 text-white text-xs font-bold shrink-0">1</div>
+            <div className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-700 text-white text-xs font-bold shrink-0">1</div>
             <div className="flex-1">
               <p className="text-sm text-gray-800 dark:text-gray-100 font-medium">Откройте настройки DNS у вашего регистратора</p>
               <p className="text-xs text-gray-500 mt-1 mb-2">
@@ -235,7 +235,7 @@ function DnsGuide({ domain, copied, copyToClipboard }: {
 
           {/* Step 2: DNS records */}
           <div className="flex gap-3">
-            <div className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500 text-white text-xs font-bold shrink-0">2</div>
+            <div className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-700 text-white text-xs font-bold shrink-0">2</div>
             <div className="flex-1">
               <p className="text-sm text-gray-800 dark:text-gray-100 font-medium">Добавьте DNS-записи</p>
               <p className="text-xs text-gray-500 mt-1 mb-2">A-запись направляет ваш домен на наш сервер. CNAME — чтобы сайт открывался и по www.</p>
@@ -307,7 +307,7 @@ function DnsGuide({ domain, copied, copyToClipboard }: {
           {/* Step 3: TXT record */}
           {domain.verifyToken && (
             <div className="flex gap-3">
-              <div className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500 text-white text-xs font-bold shrink-0">3</div>
+              <div className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-700 text-white text-xs font-bold shrink-0">3</div>
               <div className="flex-1">
                 <p className="text-sm text-gray-800 dark:text-gray-100 font-medium">Добавьте TXT-запись для проверки</p>
                 <p className="text-xs text-gray-500 mt-1 mb-2">Эта запись подтверждает, что домен принадлежит вам. В поле «Имя» введите <span className="font-mono font-medium">_vibe-verify</span>, в поле «Значение» — код ниже.</p>
@@ -346,7 +346,7 @@ function DnsGuide({ domain, copied, copyToClipboard }: {
 
           {/* Step 4: Wait and verify */}
           <div className="flex gap-3">
-            <div className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-500 text-white text-xs font-bold shrink-0">{domain.verifyToken ? '4' : '3'}</div>
+            <div className="flex items-center justify-center w-6 h-6 rounded-full bg-emerald-700 text-white text-xs font-bold shrink-0">{domain.verifyToken ? '4' : '3'}</div>
             <div>
               <p className="text-sm text-gray-800 dark:text-gray-100 font-medium">Подождите и нажмите «Проверить»</p>
               <p className="text-xs text-gray-500 mt-1">
@@ -491,7 +491,7 @@ export default function DomainsPage() {
         {isPro && (
           <button
             onClick={() => setShowAdd(!showAdd)}
-            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-500 text-white text-sm font-medium hover:bg-emerald-600 transition-colors"
+            className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-600 transition-colors"
           >
             {showAdd ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
             {showAdd ? 'Отмена' : 'Добавить домен'}
@@ -565,7 +565,7 @@ export default function DomainsPage() {
             <button
               type="submit"
               disabled={adding}
-              className="px-6 py-2.5 rounded-lg bg-emerald-500 text-white font-medium text-sm hover:bg-emerald-600 transition-colors disabled:opacity-50 flex items-center gap-2"
+              className="px-6 py-2.5 rounded-lg bg-emerald-700 text-white font-medium text-sm hover:bg-emerald-600 transition-colors disabled:opacity-50 flex items-center gap-2"
             >
               {adding && <Loader2 className="w-4 h-4 animate-spin" />}
               Добавить

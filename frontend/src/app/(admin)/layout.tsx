@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { AuthProvider, useAuth } from '@/lib/auth';
-import { Zap, Shield, Users, FolderOpen, BarChart3, LogOut, Loader2, AlertTriangle, FileText, CreditCard, Globe, Upload, ClipboardList, Database } from 'lucide-react';
+import { Zap, Shield, Users, FolderOpen, BarChart3, LogOut, Loader2, AlertTriangle, FileText, CreditCard, Globe, Upload, ClipboardList, Database, Inbox, Gift, Mail } from 'lucide-react';
 
 function AdminShell({ children }: { children: React.ReactNode }) {
   const { user, loading, logout } = useAuth();
@@ -47,7 +47,7 @@ function AdminShell({ children }: { children: React.ReactNode }) {
             <Shield className="w-4 h-4 text-amber-400" />
           </div>
 
-          <nav className="flex items-center gap-1">
+          <nav className="flex items-center gap-1 overflow-x-auto max-w-[70vw]">
             <Link href="/admin" className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm text-gray-400 hover:text-emerald-400 hover:bg-gray-700/50 transition-colors">
               <BarChart3 className="w-4 h-4" />
               <span className="hidden sm:inline">Дашборд</span>
@@ -84,7 +84,19 @@ function AdminShell({ children }: { children: React.ReactNode }) {
               <ClipboardList className="w-4 h-4" />
               <span className="hidden sm:inline">Аудит</span>
             </Link>
-            <Link href="/admin/backups" className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm text-gray-400 hover:text-emerald-400 hover:bg-gray-700/50 transition-colors">
+            <Link href="/admin/forms" className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm text-gray-400 hover:text-emerald-400 hover:bg-gray-700/50 transition-colors shrink-0">
+              <Inbox className="w-4 h-4" />
+              <span className="hidden sm:inline">Формы</span>
+            </Link>
+            <Link href="/admin/referrals" className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm text-gray-400 hover:text-emerald-400 hover:bg-gray-700/50 transition-colors shrink-0">
+              <Gift className="w-4 h-4" />
+              <span className="hidden sm:inline">Рефералы</span>
+            </Link>
+            <Link href="/admin/emails" className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm text-gray-400 hover:text-emerald-400 hover:bg-gray-700/50 transition-colors shrink-0">
+              <Mail className="w-4 h-4" />
+              <span className="hidden sm:inline">Письма</span>
+            </Link>
+            <Link href="/admin/backups" className="flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm text-gray-400 hover:text-emerald-400 hover:bg-gray-700/50 transition-colors shrink-0">
               <Database className="w-4 h-4" />
               <span className="hidden sm:inline">Бэкапы</span>
             </Link>

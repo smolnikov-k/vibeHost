@@ -9,6 +9,10 @@ const TOKEN = process.env.SUPPORT_BOT_TOKEN;
 if (!TOKEN) { console.error('SUPPORT_BOT_TOKEN env var is required'); process.exit(1); }
 const DATA_FILE = path.join(__dirname, 'data.json');
 const ADMIN_SECRET = process.env.ADMIN_SECRET;
+// Web chat bridge: replies to relayed "🌐 Веб-чат #web-<id>" messages go back to the site through the backend
+const SUPPORT_BACKEND_URL = process.env.SUPPORT_BACKEND_URL || 'http://127.0.0.1:7001';
+const SUPPORT_INTERNAL_SECRET = process.env.SUPPORT_INTERNAL_SECRET || '';
+const WEB_TAG_RE = /#web-([a-z0-9]{10,40})/i;
 if (!ADMIN_SECRET) { console.error('ADMIN_SECRET env var is required'); process.exit(1); }
 
 // ─── Data persistence ───────────────────────────────────────
@@ -278,7 +282,12 @@ bot.on('message', async (msg) => {
   if (chatId === data.adminChatId) {
     // Admin reply to forwarded message → send back to user
     if (msg.reply_to_message) {
-      handleAdminReply(msg);
+      const webConversationId = extractWebConversationId(msg.reply_to_message);
+      if (webConversationId) {
+        handleWebReply(msg, webConversationId);
+      } else {
+        handleAdminReply(msg);
+      }
     }
     return;
   }
@@ -403,6 +412,41 @@ async function handleAdminReply(msg) {
   } catch (err) {
     console.error('Reply error:', err.message);
     bot.sendMessage(msg.chat.id, `❌ Не удалось отправить ответ: ${err.message}`);
+  }
+}
+
+// ─── Web chat reply handler ─────────────────────────────────
+
+function extractWebConversationId(repliedMessage) {
+  const source = repliedMessage.text || repliedMessage.caption || '';
+  const match = source.match(WEB_TAG_RE);
+  return match ? match[1] : null;
+}
+
+async function handleWebReply(msg, conversationId) {
+  if (!msg.text) {
+    bot.sendMessage(msg.chat.id, '❌ В веб-чат уходит только текст. Файлы и голосовые пришлите ссылкой.');
+    return;
+  }
+  if (!SUPPORT_INTERNAL_SECRET) {
+    bot.sendMessage(msg.chat.id, '❌ SUPPORT_INTERNAL_SECRET не задан у бота, ответ в веб-чат не отправлен.');
+    return;
+  }
+  try {
+    const resp = await fetch(`${SUPPORT_BACKEND_URL}/api/support/internal/reply`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Support-Secret': SUPPORT_INTERNAL_SECRET },
+      body: JSON.stringify({ conversationId, text: msg.text, telegramMessageId: String(msg.message_id) }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const body = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      throw new Error(body.error || `HTTP ${resp.status}`);
+    }
+    bot.sendMessage(msg.chat.id, `✅ Ответ отправлен в веб-чат #web-${conversationId}`);
+  } catch (err) {
+    console.error('Web reply error:', err.message);
+    bot.sendMessage(msg.chat.id, `❌ Не удалось отправить ответ в веб-чат: ${err.message}`);
   }
 }
 

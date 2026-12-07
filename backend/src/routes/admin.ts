@@ -7,14 +7,25 @@ const execFileAsync = promisify(execFile);
 import { prisma } from '../lib/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { config } from '../config';
+import { findLatestBackupVersion, restoreSiteFromBackup } from '../services/site-reconciler.service';
 import { logAdminAction } from '../services/audit.service';
 import { redisClient, redisReady } from '../middleware/rateLimit';
 import { MAINTENANCE_KEY } from '../middleware/maintenance';
 import fs from 'fs';
 import path from 'path';
+import dns from 'dns';
+import { deleteProjectFiles } from '../services/deploy.service';
+import { provisionDomain, deprovisionDomain } from '../services/domain-provision';
 import logger from '../services/logger';
 
 const router = Router();
+
+function inspectProjectDisk(slug: string, currentVersion: number) {
+  const filesOnDisk = fs.existsSync(path.join(config.sitesDir, slug, 'index.html'));
+  const latestBackupVersion = findLatestBackupVersion(slug, currentVersion);
+  return { filesOnDisk, latestBackupVersion };
+}
+
 
 // Maintenance mode
 router.get('/maintenance', async (_req: AuthRequest, res: Response) => {
@@ -72,6 +83,11 @@ router.get('/stats', async (_req: AuthRequest, res: Response) => {
       bannedUsers,
       newToday,
       newMonth,
+      pendingReports,
+      referralCodesCount,
+      referralsTotal,
+      emailsTotal,
+      emailsFailed24h,
     ] = await Promise.all([
       prisma.user.count(),
       prisma.project.count(),
@@ -86,17 +102,24 @@ router.get('/stats', async (_req: AuthRequest, res: Response) => {
       prisma.user.count({ where: { isBanned: true } }),
       prisma.user.count({ where: { createdAt: { gte: startOfToday } } }),
       prisma.user.count({ where: { createdAt: { gte: startOfMonth } } }),
+      prisma.report.count({ where: { status: 'PENDING' } }),
+      prisma.referralCode.count(),
+      prisma.referral.count(),
+      prisma.emailEvent.count(),
+      prisma.emailEvent.count({ where: { status: 'FAILED', createdAt: { gte: new Date(Date.now() - 24 * 60 * 60 * 1000) } } }),
     ]);
 
-    // Disk usage
+    // Disk usage (guard per entry so one broken symlink never breaks total count)
     let diskUsed = 0;
     try {
       const sitesDir = config.sitesDir;
       if (fs.existsSync(sitesDir)) {
         const entries = fs.readdirSync(sitesDir);
         for (const entry of entries) {
-          const stat = fs.statSync(path.join(sitesDir, entry));
-          if (stat.isDirectory()) diskUsed++;
+          try {
+            const stat = fs.statSync(path.join(sitesDir, entry));
+            if (stat.isDirectory()) diskUsed++;
+          } catch { /* skip broken entry */ }
         }
       }
     } catch { /* ignore */ }
@@ -114,6 +137,9 @@ router.get('/stats', async (_req: AuthRequest, res: Response) => {
       domains: { total: totalDomains },
       forms: { total: totalFormSubmissions },
       errors: { deploys: errorDeploys },
+      reports: { pending: pendingReports },
+      referrals: { codes: referralCodesCount, total: referralsTotal },
+      emails: { total: emailsTotal, failed24h: emailsFailed24h },
     });
   } catch (err) {
     logger.error('Admin stats error:', err);
@@ -222,7 +248,7 @@ router.get('/projects', async (req: AuthRequest, res: Response) => {
     ]);
 
     res.json({
-      projects: projects.map(p => ({ ...p, sizeBytes: Number(p.sizeBytes), customDomain: p.domains[0]?.hostname ?? null, domains: undefined })),
+      projects: projects.map(p => ({ ...p, sizeBytes: Number(p.sizeBytes), customDomain: p.domains[0]?.hostname ?? null, domains: undefined, ...inspectProjectDisk(p.slug, p.currentVersion) })),
       pagination: { page, totalPages: Math.ceil(total / limit), total },
     });
   } catch (err) {
@@ -253,6 +279,70 @@ router.patch('/projects/:id/suspend', async (req: AuthRequest, res: Response) =>
     }
   } catch (err) {
     logger.error('Admin suspend error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// DELETE /projects/:id - remove project, domains and disk files
+router.delete('/projects/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const project = await prisma.project.findUnique({
+      where: { id: req.params.id },
+      include: { domains: { select: { hostname: true } } },
+    });
+    if (!project) {
+      res.status(404).json({ error: 'Проект не найден' });
+      return;
+    }
+
+    for (const d of project.domains) {
+      try { await deprovisionDomain(d.hostname); } catch { /* best-effort */ }
+    }
+
+    await prisma.project.delete({ where: { id: project.id } });
+    try { deleteProjectFiles(project.slug); } catch { /* best-effort */ }
+
+    const agg = await prisma.project.aggregate({
+      where: { userId: project.userId },
+      _sum: { sizeBytes: true },
+    });
+    await prisma.user.update({
+      where: { id: project.userId },
+      data: { storageUsed: Number(agg._sum.sizeBytes || 0) },
+    });
+
+    await logAdminAction(req.userId!, 'delete_project', 'project', project.id, {
+      slug: project.slug,
+      userId: project.userId,
+    });
+    res.json({ success: true, slug: project.slug });
+  } catch (err) {
+    logger.error('Admin delete project error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// GET /projects/:id/forms - submissions for single project
+router.get('/projects/:id/forms', async (req: AuthRequest, res: Response) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page as string || '1', 10));
+    const limit = 20;
+    const where = { projectId: req.params.id };
+    const [submissions, total] = await Promise.all([
+      prisma.formSubmission.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+      prisma.formSubmission.count({ where }),
+    ]);
+    res.json({
+      submissions,
+      pagination: { page, totalPages: Math.ceil(total / limit), total },
+    });
+  } catch (err) {
+    logger.error('Admin project forms error:', err);
     res.status(500).json({ error: 'Ошибка сервера' });
   }
 });
@@ -509,7 +599,7 @@ router.get('/projects/:id', async (req: AuthRequest, res: Response) => {
     ]);
 
     res.json({
-      project: { ...project, sizeBytes: Number(project.sizeBytes) },
+      project: { ...project, sizeBytes: Number(project.sizeBytes), ...inspectProjectDisk(project.slug, project.currentVersion) },
       deployments: deployments.map(d => ({ ...d, sizeBytes: Number(d.sizeBytes) })),
       domains,
       stats: {
@@ -572,7 +662,7 @@ router.get('/users/:id', async (req: AuthRequest, res: Response) => {
   }
 });
 
-// PATCH /users/:id — modify user (plan, ban, storageLimit)
+// PATCH /users/:id - modify user (plan, ban, storageLimit, aiCredits, emailVerified, isAdmin, displayName, emailOptOut)
 router.patch('/users/:id', async (req: AuthRequest, res: Response) => {
   try {
     if (req.params.id === req.userId) {
@@ -585,7 +675,7 @@ router.patch('/users/:id', async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    const { plan, isBanned, storageLimit } = req.body;
+    const { plan, isBanned, storageLimit, aiCredits, emailVerified, isAdmin, displayName, emailOptOut } = req.body;
     const data: any = {};
     const changes: Record<string, unknown> = {};
 
@@ -596,7 +686,6 @@ router.patch('/users/:id', async (req: AuthRequest, res: Response) => {
       }
       data.plan = plan;
       changes.plan = plan;
-      // Adjust storage limit
       if (plan === 'PRO') {
         data.storageLimit = BigInt(config.pro.maxTotalStorage);
       } else {
@@ -622,10 +711,48 @@ router.patch('/users/:id', async (req: AuthRequest, res: Response) => {
       changes.storageLimit = sl;
     }
 
+    if (aiCredits !== undefined) {
+      const ac = parseInt(String(aiCredits), 10);
+      if (isNaN(ac) || ac < 0 || ac > 100000) {
+        res.status(400).json({ error: 'Некорректное значение aiCredits (0-100000)' });
+        return;
+      }
+      data.aiCredits = ac;
+      changes.aiCredits = ac;
+    }
+
+    if (emailVerified !== undefined) {
+      data.emailVerified = Boolean(emailVerified);
+      changes.emailVerified = data.emailVerified;
+      if (data.emailVerified) {
+        data.emailVerifyCode = null;
+        data.emailVerifyExpires = null;
+      }
+    }
+
+    if (isAdmin !== undefined) {
+      data.isAdmin = Boolean(isAdmin);
+      changes.isAdmin = data.isAdmin;
+    }
+
+    if (displayName !== undefined) {
+      data.displayName = typeof displayName === 'string' ? displayName.trim().slice(0, 100) || null : null;
+      changes.displayName = data.displayName;
+    }
+
+    if (emailOptOut !== undefined) {
+      data.emailOptOut = Boolean(emailOptOut);
+      changes.emailOptOut = data.emailOptOut;
+    }
+
     const updated = await prisma.user.update({
       where: { id: req.params.id },
       data,
-      select: { id: true, email: true, plan: true, isBanned: true, storageLimit: true, tokenVersion: true },
+      select: {
+        id: true, email: true, displayName: true, plan: true, isAdmin: true,
+        isBanned: true, emailVerified: true, emailOptOut: true, aiCredits: true,
+        storageLimit: true, tokenVersion: true,
+      },
     });
 
     await logAdminAction(req.userId!, 'update_user', 'user', req.params.id, changes);
@@ -636,6 +763,55 @@ router.patch('/users/:id', async (req: AuthRequest, res: Response) => {
     });
   } catch (err) {
     logger.error('Admin user patch error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// DELETE /users/:id - delete non-admin user and projects
+router.delete('/users/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    if (req.params.id === req.userId) {
+      res.status(400).json({ error: 'Нельзя удалить свой аккаунт' });
+      return;
+    }
+    const user = await prisma.user.findUnique({
+      where: { id: req.params.id },
+      include: {
+        projects: { select: { id: true, slug: true } },
+        domains: { select: { hostname: true } },
+        _count: { select: { articles: true, adminLogs: true } },
+      },
+    });
+    if (!user) {
+      res.status(404).json({ error: 'Пользователь не найден' });
+      return;
+    }
+    if (user.isAdmin) {
+      res.status(400).json({ error: 'Сначала снимите права администратора' });
+      return;
+    }
+    if (user._count.articles > 0 || user._count.adminLogs > 0) {
+      res.status(400).json({ error: 'Нельзя удалить пользователя со статьями или записями в аудите' });
+      return;
+    }
+
+    for (const d of user.domains) {
+      try { await deprovisionDomain(d.hostname); } catch { /* best-effort */ }
+    }
+
+    await prisma.user.delete({ where: { id: user.id } });
+
+    for (const proj of user.projects) {
+      try { deleteProjectFiles(proj.slug); } catch { /* best-effort */ }
+    }
+
+    await logAdminAction(req.userId!, 'delete_user', 'user', user.id, {
+      email: user.email,
+      projectsDeleted: user.projects.length,
+    });
+    res.json({ success: true, email: user.email });
+  } catch (err) {
+    logger.error('Admin user delete error:', err);
     res.status(500).json({ error: 'Ошибка сервера' });
   }
 });
@@ -871,6 +1047,328 @@ router.get('/audit-log', async (req: AuthRequest, res: Response) => {
     });
   } catch (err) {
     logger.error('Admin audit log error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// POST /domains/:id/recheck - verify DNS and reprovision SSL as admin
+router.post('/domains/:id/recheck', async (req: AuthRequest, res: Response) => {
+  try {
+    const domain = await prisma.domain.findUnique({ where: { id: req.params.id } });
+    if (!domain) {
+      res.status(404).json({ error: 'Домен не найден' });
+      return;
+    }
+
+    let dnsVerified = domain.verified;
+    if (!dnsVerified) {
+      try {
+        const addresses = await dns.promises.resolve4(domain.hostname);
+        if (addresses.includes(config.serverIp)) dnsVerified = true;
+      } catch { /* no A record */ }
+      if (!dnsVerified) {
+        try {
+          const cnames = await dns.promises.resolveCname(domain.hostname);
+          if (cnames.some(c => c.includes('hostingvibe.ru'))) dnsVerified = true;
+        } catch { /* no CNAME */ }
+      }
+      if (!dnsVerified && domain.verifyToken) {
+        try {
+          const records = await dns.promises.resolveTxt(`_vibe-verify.${domain.hostname}`);
+          const flat = records.map(r => r.join(''));
+          if (flat.includes(domain.verifyToken)) dnsVerified = true;
+        } catch { /* no TXT */ }
+      }
+      if (dnsVerified) {
+        await prisma.domain.update({
+          where: { id: domain.id },
+          data: { verified: true, verifiedAt: new Date() },
+        });
+      }
+    }
+
+    if (!dnsVerified) {
+      await logAdminAction(req.userId!, 'recheck_domain', 'domain', domain.id, { hostname: domain.hostname, verified: false });
+      res.json({
+        verified: false,
+        sslStatus: domain.sslStatus,
+        message: `DNS-запись не найдена. Нужна A-запись на ${config.serverIp} или CNAME на hostingvibe.ru.`,
+      });
+      return;
+    }
+
+    const force = Boolean(req.body?.force);
+    if (domain.sslStatus !== 'ACTIVE' || force) {
+      const result = await provisionDomain(domain.id);
+      const nextSsl = result.success ? 'ACTIVE' : 'FAILED';
+      await logAdminAction(req.userId!, 'recheck_domain', 'domain', domain.id, {
+        hostname: domain.hostname,
+        verified: true,
+        sslStatus: nextSsl,
+        force,
+      });
+      res.json({
+        verified: true,
+        sslStatus: nextSsl,
+        message: result.success ? 'SSL-сертификат выпущен и активен' : (result.error || 'Не удалось выпустить SSL-сертификат'),
+      });
+      return;
+    }
+
+    await logAdminAction(req.userId!, 'recheck_domain', 'domain', domain.id, {
+      hostname: domain.hostname,
+      verified: true,
+      sslStatus: 'ACTIVE',
+    });
+    res.json({ verified: true, sslStatus: 'ACTIVE', message: 'Домен и SSL уже активны' });
+  } catch (err) {
+    logger.error('Admin domain recheck error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// DELETE /domains/:id - unprovision nginx/SSL and remove domain
+router.delete('/domains/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const domain = await prisma.domain.findUnique({ where: { id: req.params.id } });
+    if (!domain) {
+      res.status(404).json({ error: 'Домен не найден' });
+      return;
+    }
+    await deprovisionDomain(domain.hostname);
+    await prisma.domain.delete({ where: { id: domain.id } });
+    await logAdminAction(req.userId!, 'delete_domain', 'domain', domain.id, {
+      hostname: domain.hostname,
+      projectId: domain.projectId,
+    });
+    res.json({ success: true, hostname: domain.hostname });
+  } catch (err) {
+    logger.error('Admin delete domain error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// GET /forms - global form submissions log
+router.get('/forms', async (req: AuthRequest, res: Response) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page as string || '1', 10));
+    const limit = 20;
+    const q = (req.query.q as string || '').trim();
+    const projectId = (req.query.projectId as string || '').trim();
+
+    const where: any = {};
+    if (projectId) where.projectId = projectId;
+    if (q) {
+      where.OR = [
+        { formName: { contains: q, mode: 'insensitive' } },
+        { project: { slug: { contains: q, mode: 'insensitive' } } },
+        { project: { title: { contains: q, mode: 'insensitive' } } },
+        { project: { user: { email: { contains: q, mode: 'insensitive' } } } },
+      ];
+    }
+
+    const [submissions, total] = await Promise.all([
+      prisma.formSubmission.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        include: {
+          project: {
+            select: {
+              id: true,
+              slug: true,
+              title: true,
+              user: { select: { id: true, email: true } },
+            },
+          },
+        },
+      }),
+      prisma.formSubmission.count({ where }),
+    ]);
+
+    res.json({
+      submissions,
+      pagination: { page, totalPages: Math.ceil(total / limit), total },
+    });
+  } catch (err) {
+    logger.error('Admin forms list error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// DELETE /forms/:id - delete form submission
+router.delete('/forms/:id', async (req: AuthRequest, res: Response) => {
+  try {
+    const existing = await prisma.formSubmission.findUnique({ where: { id: req.params.id } });
+    if (!existing) {
+      res.status(404).json({ error: 'Заявка не найдена' });
+      return;
+    }
+    await prisma.formSubmission.delete({ where: { id: existing.id } });
+    await logAdminAction(req.userId!, 'delete_form_submission', 'form', existing.id, { projectId: existing.projectId });
+    res.json({ success: true });
+  } catch (err) {
+    logger.error('Admin form delete error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// GET /referrals - referral codes, referred users and payouts
+router.get('/referrals', async (_req: AuthRequest, res: Response) => {
+  try {
+    const [totalCodes, totalReferrals, totalPayments, payAgg, refAgg, codes, referrals, payments] = await Promise.all([
+      prisma.referralCode.count(),
+      prisma.referral.count(),
+      prisma.referralPayment.count(),
+      prisma.referralPayment.aggregate({ _sum: { amountRub: true, aiCredits: true } }),
+      prisma.referral.aggregate({ _sum: { earnedAiCredits: true } }),
+      prisma.referralCode.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: {
+          user: { select: { id: true, email: true, displayName: true, plan: true } },
+          _count: { select: { referrals: true } },
+        },
+      }),
+      prisma.referral.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: {
+          code: { select: { code: true, user: { select: { id: true, email: true } } } },
+          referredUser: { select: { id: true, email: true, displayName: true, plan: true, createdAt: true } },
+          _count: { select: { payments: true } },
+        },
+      }),
+      prisma.referralPayment.findMany({
+        orderBy: { createdAt: 'desc' },
+        take: 100,
+        include: {
+          referral: {
+            include: {
+              code: { select: { code: true, user: { select: { id: true, email: true } } } },
+              referredUser: { select: { id: true, email: true } },
+            },
+          },
+        },
+      }),
+    ]);
+
+    res.json({
+      summary: {
+        totalCodes,
+        totalReferrals,
+        totalPayments,
+        totalRevenueRub: Number(payAgg._sum.amountRub || 0),
+        totalAiCreditsAwarded: Number(refAgg._sum.earnedAiCredits || payAgg._sum.aiCredits || 0),
+      },
+      codes,
+      referrals,
+      payments: payments.map(item => ({
+        ...item,
+        amountRub: Number(item.amountRub),
+      })),
+    });
+  } catch (err) {
+    logger.error('Admin referrals error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+// GET /emails - email delivery events log & summary
+router.get('/emails', async (req: AuthRequest, res: Response) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page as string || '1', 10));
+    const limit = 25;
+    const status = (req.query.status as string || '').trim().toUpperCase();
+    const eventType = (req.query.eventType as string || '').trim();
+    const q = (req.query.q as string || '').trim();
+
+    const where: any = {};
+    const VALID_STATUSES = ['PENDING', 'SENT', 'SKIPPED', 'FAILED'];
+    if (status && VALID_STATUSES.includes(status)) where.status = status;
+    if (eventType) where.eventType = eventType;
+    if (q) {
+      where.OR = [
+        { recipientEmail: { contains: q, mode: 'insensitive' } },
+        { eventType: { contains: q, mode: 'insensitive' } },
+      ];
+    }
+
+    const [events, total, groupedStatus, distinctTypes] = await Promise.all([
+      prisma.emailEvent.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        skip: (page - 1) * limit,
+        take: limit,
+        select: {
+          id: true,
+          eventType: true,
+          recipientEmail: true,
+          category: true,
+          userId: true,
+          status: true,
+          attempts: true,
+          lastError: true,
+          sentAt: true,
+          createdAt: true,
+        },
+      }),
+      prisma.emailEvent.count({ where }),
+      prisma.emailEvent.groupBy({ by: ['status'], _count: { _all: true } }),
+      prisma.emailEvent.groupBy({ by: ['eventType'], _count: { _all: true }, orderBy: { eventType: 'asc' } }),
+    ]);
+
+    const statusMap: Record<string, number> = { SENT: 0, FAILED: 0, PENDING: 0, SKIPPED: 0 };
+    for (const row of groupedStatus) {
+      statusMap[row.status] = row._count._all;
+    }
+    const allTotal = Object.values(statusMap).reduce((a, b) => a + b, 0);
+
+    res.json({
+      events,
+      stats: {
+        total: allTotal,
+        sent: statusMap.SENT || 0,
+        failed: statusMap.FAILED || 0,
+        pending: statusMap.PENDING || 0,
+        skipped: statusMap.SKIPPED || 0,
+      },
+      eventTypes: distinctTypes.map(t => ({ eventType: t.eventType, count: t._count._all })),
+      pagination: { page, totalPages: Math.ceil(total / limit), total },
+    });
+  } catch (err) {
+    logger.error('Admin emails error:', err);
+    res.status(500).json({ error: 'Ошибка сервера' });
+  }
+});
+
+
+// POST /projects/:id/restore - restore project files from latest backup on disk
+router.post('/projects/:id/restore', async (req: AuthRequest, res: Response) => {
+  try {
+    const project = await prisma.project.findUnique({ where: { id: req.params.id } });
+    if (!project) {
+      res.status(404).json({ error: 'Проект не найден' });
+      return;
+    }
+    const ver = findLatestBackupVersion(project.slug, project.currentVersion);
+    if (ver === null) {
+      res.status(404).json({ error: 'Бэкап файлов на диске не найден' });
+      return;
+    }
+    const ok = restoreSiteFromBackup(project.slug, ver);
+    if (!ok) {
+      res.status(500).json({ error: 'Не удалось восстановить файлы из бэкапа' });
+      return;
+    }
+    if (project.status !== 'LIVE') {
+      await prisma.project.update({ where: { id: project.id }, data: { status: 'LIVE' } });
+    }
+    await logAdminAction(req.userId!, 'restore_project', 'project', project.id, { slug: project.slug, version: ver });
+    res.json({ ok: true, restoredVersion: ver, status: 'LIVE', filesOnDisk: true });
+  } catch (err) {
+    logger.error('Admin restore project error:', err);
     res.status(500).json({ error: 'Ошибка сервера' });
   }
 });

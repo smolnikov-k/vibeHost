@@ -3,8 +3,9 @@ import path from 'path';
 import { prisma } from '../lib/prisma';
 import { getPlanLimits } from '../utils/limits';
 import { config } from '../config';
+import { resolveSafeChildDir } from '../utils/safe-fs';
 import { setNginxPermissions, gitCloneShallow } from '../utils/shell';
-import { injectVibeFormsScript, injectVibePatchesScript, injectYandexMetrika } from './deploy.service';
+import { cleanupOldBackups, injectVibeAnalyticsScript, injectVibeFormsScript, injectVibePatchesScript, injectYandexMetrika } from './deploy.service';
 
 /**
  * Clone a public GitHub repo, find the directory with index.html,
@@ -102,15 +103,17 @@ export async function processGithubDeploy(
       });
     }
 
-    const siteDir = path.join(config.sitesDir, project.slug);
+    const siteDir = resolveSafeChildDir(config.sitesDir, project.slug);
 
-    // Backup old version (PRO only)
-    if (fs.existsSync(siteDir) && project.user.plan === 'PRO') {
+    // Backup old version before replacing (all plans)
+    if (fs.existsSync(siteDir)) {
       const backupDir = path.join(config.backupsDir, project.slug, `v${project.currentVersion}`);
-      fs.mkdirSync(path.dirname(backupDir), { recursive: true });
-      fs.renameSync(siteDir, backupDir);
-    } else if (fs.existsSync(siteDir)) {
-      fs.rmSync(siteDir, { recursive: true, force: true });
+      if (!fs.existsSync(backupDir)) {
+        fs.mkdirSync(path.dirname(backupDir), { recursive: true });
+        fs.renameSync(siteDir, backupDir);
+      } else {
+        fs.rmSync(siteDir, { recursive: true, force: true });
+      }
     }
 
     // Copy deploy root to site directory
@@ -119,6 +122,7 @@ export async function processGithubDeploy(
     // Inject vibe-forms, patches, and Metrika (same as ZIP deploy pipeline)
     injectVibeFormsScript(siteDir, project.slug, project.metrikaId);
     injectVibePatchesScript(siteDir, project.slug);
+    injectVibeAnalyticsScript(siteDir, project.slug);
     if (project.metrikaId) {
       injectYandexMetrika(siteDir, project.metrikaId);
     }
@@ -163,6 +167,14 @@ export async function processGithubDeploy(
       where: { id: project.user.id },
       data: { storageUsed: Number(agg._sum.sizeBytes || 0) },
     });
+
+    const currentBackupDir = path.join(config.backupsDir, project.slug, `v${newVersion}`);
+    if (!fs.existsSync(currentBackupDir)) {
+      try {
+        fs.cpSync(siteDir, currentBackupDir, { recursive: true, dereference: false });
+      } catch { /* non-critical */ }
+    }
+    cleanupOldBackups(project.slug, newVersion, limits.maxVersions);
 
     return { version: newVersion, fileCount: allFiles.length, sizeBytes: totalSize };
   } finally {

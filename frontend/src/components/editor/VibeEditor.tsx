@@ -612,7 +612,7 @@ export default function VibeEditor({ projectId, projectSlug, customDomain, onBac
                 <button
                   onClick={savePatch}
                   disabled={saving || (activeTab === 'text' && !editText) || (activeTab === 'image' && !editSrc) || (activeTab === 'style' && Object.keys(editStyles).length === 0)}
-                  className="w-full flex items-center justify-center gap-2 py-2 bg-emerald-500 text-white rounded-lg text-sm font-medium hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  className="w-full flex items-center justify-center gap-2 py-2 bg-emerald-700 text-white rounded-lg text-sm font-medium hover:bg-emerald-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   {saving ? (
                     <Loader2 className="w-4 h-4 animate-spin" />

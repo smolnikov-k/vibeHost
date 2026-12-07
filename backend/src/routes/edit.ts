@@ -7,6 +7,7 @@ import logger from '../services/logger';
 import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
+import { insertBeforeHtmlEndTag } from '../utils/html-injection';
 
 const router = Router();
 
@@ -203,11 +204,7 @@ router.get('/:id/edit/preview', async (req: AuthRequest, res: Response) => {
 
     // Inject editor bridge script before </body>
     const bridgeScript = `<script src="${config.frontendUrl}/api/vibe-editor-bridge.js"></script>`;
-    if (html.includes('</body>')) {
-      html = html.replace('</body>', `${bridgeScript}\n</body>`);
-    } else {
-      html += bridgeScript;
-    }
+    html = insertBeforeHtmlEndTag(html, 'body', bridgeScript);
 
     // Add <base> tag for correct relative asset resolution
     const siteHost = project.domains[0]?.hostname || `${project.slug}.hostingvibe.ru`;

@@ -1,6 +1,6 @@
 import fs from 'fs';
+import { insertBeforeHtmlEndTag } from '../utils/html-injection';
 import path from 'path';
-import crypto from 'crypto';
 import { execSync, spawnSync } from 'child_process';
 import { prisma } from '../lib/prisma';
 import { validateZip, extractZip } from '../utils/zip';
@@ -9,6 +9,7 @@ import { config } from '../config';
 import { sendDeployNotification } from './email.service';
 import { sendEmailOnce } from './email-events.service';
 import { setNginxPermissions } from '../utils/shell';
+import { resolveSafeChildDir, safeRemoveChildDir } from '../utils/safe-fs';
 import logger from './logger';
 
 function removeSymlinks(dir: string): void {
@@ -18,6 +19,33 @@ function removeSymlinks(dir: string): void {
       fs.unlinkSync(full);
     } else if (entry.isDirectory()) {
       removeSymlinks(full);
+    }
+  }
+}
+
+function moveDirSafe(src: string, dest: string): void {
+  try {
+    fs.renameSync(src, dest);
+  } catch (err: any) {
+    if (err && err.code === 'EXDEV') {
+      fs.cpSync(src, dest, { recursive: true, dereference: false });
+      fs.rmSync(src, { recursive: true, force: true });
+    } else {
+      throw err;
+    }
+  }
+}
+
+function archiveFileSafe(src: string, dest: string): void {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  try {
+    fs.renameSync(src, dest);
+  } catch (err: any) {
+    if (err && err.code === 'EXDEV') {
+      fs.copyFileSync(src, dest);
+      fs.unlinkSync(src);
+    } else {
+      throw err;
     }
   }
 }
@@ -192,24 +220,25 @@ function validateExtractedDir(dir: string, maxSize: number): { valid: boolean; e
  * Delete backups older than maxVersions for the given project slug.
  * Keeps the latest maxVersions backup directories (v1, v2, ... vN).
  */
-function cleanupOldBackups(slug: string, currentVersion: number, maxVersions: number): void {
+export function cleanupOldBackups(slug: string, currentVersion: number, maxVersions: number): void {
   const slugBackupDir = path.join(config.backupsDir, slug);
   if (!fs.existsSync(slugBackupDir)) return;
 
-  const minVersionToKeep = currentVersion - maxVersions + 1;
+  const effectiveMax = Math.max(1, maxVersions);
+  const minVersionToKeep = currentVersion - effectiveMax + 1;
   if (minVersionToKeep <= 1) return;
 
   try {
     const entries = fs.readdirSync(slugBackupDir);
     for (const entry of entries) {
-      const match = entry.match(/^v(\d+)$/);
+      const match = entry.match(/^v(\d+)(?:\.archive\..+)?$/);
       if (!match) continue;
       const ver = parseInt(match[1], 10);
-      if (ver < minVersionToKeep) {
+      if (ver < minVersionToKeep && ver !== currentVersion) {
         const oldBackup = path.join(slugBackupDir, entry);
         try {
           fs.rmSync(oldBackup, { recursive: true, force: true });
-          logger.info(`Removed old backup ${oldBackup} (plan limit: ${maxVersions} versions)`);
+          logger.info(`Removed old backup ${oldBackup} (plan limit: ${effectiveMax} versions)`);
         } catch (err) {
           logger.warn(`Failed to remove old backup ${oldBackup}`, {
             error: err instanceof Error ? err.message : String(err),
@@ -232,6 +261,14 @@ export async function processDeploy(deploymentId: string): Promise<void> {
 
   if (!deployment) throw new Error(`Deployment ${deploymentId} not found`);
 
+  // Idempotency guard: BullMQ may retry stalled jobs; we must not re-process a finished one.
+  if (deployment.status === "LIVE" || deployment.status === "FAILED" || deployment.status === "SUPERSEDED") {
+    logger.warn("processDeploy short-circuit: deployment already terminal", {
+      deploymentId, status: deployment.status,
+    });
+    return;
+  }
+
   const { project } = deployment;
   const user = project.user;
   const limits = getPlanLimits(user.plan, user.isAdmin);
@@ -249,13 +286,10 @@ export async function processDeploy(deploymentId: string): Promise<void> {
       where: { id: deploymentId },
       data: { status: 'EXTRACTING' },
     });
-    // Only set PROCESSING if project isn't already LIVE (don't disrupt existing live site during preview)
-    if (project.status !== 'LIVE') {
-      await prisma.project.update({
-        where: { id: project.id },
-        data: { status: 'PROCESSING' },
-      });
-    }
+    await prisma.project.update({
+      where: { id: project.id },
+      data: { status: 'PROCESSING' },
+    });
 
     const tempDir = path.join('/tmp', `vibe-extract-${deploymentId}`);
     fs.mkdirSync(tempDir, { recursive: true });
@@ -264,7 +298,7 @@ export async function processDeploy(deploymentId: string): Promise<void> {
       // Extract tar.gz via system tar, then validate extracted files
       const tarResult = spawnSync('tar', ['xzf', archivePath, '-C', tempDir, '--no-same-permissions'], { timeout: 60_000, stdio: 'pipe' });
       if (tarResult.status !== 0) {
-        await failDeploy(deploymentId, project.id, 'Ошибка распаковки архива');
+        await failDeploy(deploymentId, project.id, 'Ошибка распаковки архива', archivePath);
         fs.rmSync(tempDir, { recursive: true, force: true });
         return;
       }
@@ -272,7 +306,7 @@ export async function processDeploy(deploymentId: string): Promise<void> {
       removeSymlinks(tempDir);
       const validation = validateExtractedDir(tempDir, limits.maxSiteSize);
       if (!validation.valid) {
-        await failDeploy(deploymentId, project.id, validation.error!);
+        await failDeploy(deploymentId, project.id, validation.error!, archivePath);
         fs.rmSync(tempDir, { recursive: true, force: true });
         return;
       }
@@ -288,7 +322,7 @@ export async function processDeploy(deploymentId: string): Promise<void> {
       // ZIP flow
       const validation = validateZip(archivePath, limits.maxSiteSize);
       if (!validation.valid) {
-        await failDeploy(deploymentId, project.id, validation.error!);
+        await failDeploy(deploymentId, project.id, validation.error!, archivePath);
         return;
       }
       extractZip(archivePath, tempDir, validation.rootPrefix);
@@ -316,7 +350,7 @@ export async function processDeploy(deploymentId: string): Promise<void> {
       }
 
       if (!buildResult.success) {
-        await failDeploy(deploymentId, project.id, buildResult.error!);
+        await failDeploy(deploymentId, project.id, buildResult.error!, archivePath);
         fs.rmSync(tempDir, { recursive: true, force: true });
         return;
       }
@@ -324,7 +358,7 @@ export async function processDeploy(deploymentId: string): Promise<void> {
       // Find build output (dist/, build/, out/)
       const outputDir = findBuildOutput(tempDir);
       if (!outputDir) {
-        await failDeploy(deploymentId, project.id, 'Сборка прошла, но не найден index.html в dist/, build/ или out/');
+        await failDeploy(deploymentId, project.id, 'Сборка прошла, но не найден index.html в dist/, build/ или out/', archivePath);
         fs.rmSync(tempDir, { recursive: true, force: true });
         return;
       }
@@ -336,6 +370,34 @@ export async function processDeploy(deploymentId: string): Promise<void> {
       deployDir = buildTempDir;
 
       logger.info(`Build complete for ${project.slug}, output: ${path.basename(outputDir)}`);
+    }
+
+    // Fallback for projects with package.json (no build script) or prebuilt static folder
+    if (!fs.existsSync(path.join(deployDir, 'index.html'))) {
+      const STATIC_FALLBACK_DIRS = ['dist', 'build', 'out', 'public', '.output/public'];
+      let promoted = false;
+      for (const sub of STATIC_FALLBACK_DIRS) {
+        const candidate = path.join(deployDir, sub);
+        if (fs.existsSync(path.join(candidate, 'index.html'))) {
+          const staticTempDir = path.join('/tmp', `vibe-static-${deploymentId}`);
+          fs.renameSync(candidate, staticTempDir);
+          fs.rmSync(deployDir, { recursive: true, force: true });
+          deployDir = staticTempDir;
+          promoted = true;
+          logger.info(`Promoted static directory ${sub}/ for ${project.slug}`);
+          break;
+        }
+      }
+      if (!promoted || !fs.existsSync(path.join(deployDir, 'index.html'))) {
+        await failDeploy(
+          deploymentId,
+          project.id,
+          'В архиве не найден корневой index.html, а в package.json отсутствует скрипт build для сборки статики',
+          archivePath,
+        );
+        fs.rmSync(deployDir, { recursive: true, force: true });
+        return;
+      }
     }
 
     // Calculate final size and file count from deployDir
@@ -350,30 +412,122 @@ export async function processDeploy(deploymentId: string): Promise<void> {
     };
     countFiles(deployDir);
 
-    // Deploy Preview: place files in a temporary preview subdomain
-    const previewSlug = `pv-${crypto.randomBytes(16).toString('hex')}`;
-    const previewDir = path.join(config.sitesDir, previewSlug);
-    fs.renameSync(deployDir, previewDir);
+    // Atomic swap
+    const siteDir = resolveSafeChildDir(config.sitesDir, project.slug);
 
-    // Set permissions for Nginx (preview is served via wildcard *.hostingvibe.ru)
-    try { setNginxPermissions(previewDir); } catch { /* non-critical */ }
+    // Backup old version before replacing (all plans)
+    if (fs.existsSync(siteDir)) {
+      const backupDir = path.join(config.backupsDir, project.slug, `v${project.currentVersion}`);
+      if (!fs.existsSync(backupDir)) {
+        // Normal case: backup current version
+        fs.mkdirSync(path.dirname(backupDir), { recursive: true });
+        fs.renameSync(siteDir, backupDir);
+      } else {
+        // After rollback: backup already exists (same content), just remove current site
+        fs.rmSync(siteDir, { recursive: true, force: true });
+      }
+    }
 
-    // Update deployment to PREVIEW (no version increment, no backup, no script injection yet)
-    await prisma.deployment.update({
-      where: { id: deploymentId },
-      data: {
-        status: 'PREVIEW',
-        previewSlug,
-        sizeBytes: totalSize,
-        fileCount: fileCount,
-      },
+    // Move files to site directory
+    moveDirSafe(deployDir, siteDir);
+
+    // Auto-inject vibe-forms.js into HTML files for Telegram form forwarding
+    try { injectVibeFormsScript(siteDir, project.slug, project.metrikaId); } catch { /* non-critical */ }
+
+    // Auto-inject vibe-patches.js for visual patches runtime
+    try { injectVibePatchesScript(siteDir, project.slug); } catch { /* non-critical */ }
+
+    // Auto-inject vibe-analytics.js for built-in analytics dashboard
+    try { injectVibeAnalyticsScript(siteDir, project.slug); } catch { /* non-critical */ }
+
+    // Auto-inject Yandex.Metrika counter if configured
+    if (project.metrikaId) {
+      try { injectYandexMetrika(siteDir, project.metrikaId); } catch { /* non-critical */ }
+    }
+
+    // Set permissions for Nginx (safe — no shell interpolation)
+    try { setNginxPermissions(siteDir); } catch { /* non-critical */ }
+
+    // Atomic: update deployment status, project, and recalculate storage in a single transaction
+    await prisma.$transaction(async (tx) => {
+      // Mark previous deployments as superseded
+      await tx.deployment.updateMany({
+        where: { projectId: project.id, status: 'LIVE', id: { not: deploymentId } },
+        data: { status: 'SUPERSEDED' },
+      });
+
+      // Update deployment
+      await tx.deployment.update({
+        where: { id: deploymentId },
+        data: {
+          status: 'LIVE',
+          sizeBytes: totalSize,
+          fileCount: fileCount,
+        },
+      });
+
+      // Update project (atomic increment to avoid race condition)
+      await tx.project.update({
+        where: { id: project.id },
+        data: {
+          status: 'LIVE',
+          sizeBytes: totalSize,
+          fileCount: fileCount,
+          currentVersion: { increment: 1 },
+          publishedAt: new Date(),
+        },
+      });
+
+      // Recalculate user storage (single aggregate instead of findMany + reduce)
+      const agg = await tx.project.aggregate({
+        where: { userId: user.id },
+        _sum: { sizeBytes: true },
+      });
+      await tx.user.update({
+        where: { id: user.id },
+        data: { storageUsed: Number(agg._sum.sizeBytes || 0) },
+      });
     });
 
-    // Cleanup uploaded archive
-    fs.unlinkSync(archivePath);
+    // Ensure current published version also has a backup copy (protects v1 sites)
+    const newVersion = project.currentVersion + 1;
+    const currentBackupDir = path.join(config.backupsDir, project.slug, `v${newVersion}`);
+    if (!fs.existsSync(currentBackupDir)) {
+      try {
+        fs.cpSync(siteDir, currentBackupDir, { recursive: true, dereference: false });
+      } catch { /* non-critical */ }
+    }
+
+    // Archive uploaded zip/tgz alongside extracted backup
+    const archiveExt = archivePath.endsWith('.tar.gz') ? '.tar.gz' : archivePath.endsWith('.tgz') ? '.tgz' : '.zip';
+    const archiveBackupPath = path.join(config.backupsDir, project.slug, `v${newVersion}.archive${archiveExt}`);
+    try {
+      archiveFileSafe(archivePath, archiveBackupPath);
+    } catch {
+      try { if (fs.existsSync(archivePath)) fs.unlinkSync(archivePath); } catch { /* non-critical */ }
+    }
+
+    // Cleanup old backups beyond plan version limit
+    cleanupOldBackups(project.slug, newVersion, limits.maxVersions);
+
+    // Deploy notification (idempotent; awaited so PM2 shutdown cannot orphan PENDING email_events)
+    const customDomain = project.domains[0]?.hostname ?? null;
+    await sendEmailOnce({
+      dedupeKey: `deploy_live:deployment:${deployment.id}`,
+      eventType: 'deploy_live',
+      recipientEmail: user.email,
+      userId: user.id,
+      category: 'transactional',
+      payload: { projectId: project.id, deploymentId: deployment.id, customDomain },
+    }, () => sendDeployNotification(user.email, project.title, project.slug, customDomain)).catch((err) => {
+      logger.warn('Deploy notification email failed', {
+        deploymentId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
 
   } catch (err) {
-    await failDeploy(deploymentId, project.id, (err as Error).message);
+    await failDeploy(deploymentId, project.id, (err as Error).message, archivePath);
     // Cleanup temp files
     for (const prefix of ['vibe-extract-', 'vibe-built-']) {
       const tmp = path.join('/tmp', `${prefix}${deploymentId}`);
@@ -390,7 +544,24 @@ export async function processDeploy(deploymentId: string): Promise<void> {
   }
 }
 
-async function failDeploy(deploymentId: string, projectId: string, error: string): Promise<void> {
+
+function preserveFailedArchive(archivePath?: string): void {
+  if (!archivePath) return;
+  try {
+    if (!fs.existsSync(archivePath)) return;
+    fs.mkdirSync(config.ameli.failedUploadsDir, { recursive: true });
+    const dest = path.join(config.ameli.failedUploadsDir, path.basename(archivePath));
+    fs.copyFileSync(archivePath, dest);
+  } catch (err) {
+    logger.warn("Failed to preserve failed archive", {
+      archivePath,
+      error: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+async function failDeploy(deploymentId: string, projectId: string, error: string, archivePath?: string): Promise<void> {
+  preserveFailedArchive(archivePath);
   await prisma.deployment.update({
     where: { id: deploymentId },
     data: { status: 'FAILED', errorMessage: error },
@@ -432,10 +603,8 @@ export function injectVibeFormsScript(dir: string, slug: string, metrikaId?: str
             }
             continue;
           }
-          if (html.includes('</body>')) {
-            html = html.replace('</body>', scriptTag + '\n</body>');
-            fs.writeFileSync(full, html);
-          }
+          html = insertBeforeHtmlEndTag(html, 'body', scriptTag);
+          fs.writeFileSync(full, html);
         } catch { /* skip unreadable files */ }
       }
     }
@@ -460,10 +629,8 @@ export function injectVibePatchesScript(dir: string, slug: string): void {
         try {
           let html = fs.readFileSync(full, 'utf-8');
           if (html.includes('vibe-patches.js')) continue;
-          if (html.includes('</body>')) {
-            html = html.replace('</body>', scriptTag + '\n</body>');
-            fs.writeFileSync(full, html);
-          }
+          html = insertBeforeHtmlEndTag(html, 'body', scriptTag);
+          fs.writeFileSync(full, html);
         } catch { /* skip unreadable files */ }
       }
     }
@@ -490,10 +657,8 @@ export function injectYandexMetrika(dir: string, metrikaId: string): void {
         try {
           let html = fs.readFileSync(full, 'utf-8');
           if (html.includes('mc.yandex.ru/metrika')) continue;
-          if (html.includes('</head>')) {
-            html = html.replace('</head>', scriptTag + '\n</head>');
-            fs.writeFileSync(full, html);
-          }
+          html = insertBeforeHtmlEndTag(html, 'head', scriptTag);
+          fs.writeFileSync(full, html);
         } catch { /* skip unreadable files */ }
       }
     }
@@ -517,10 +682,8 @@ export function injectVibeAnalyticsScript(dir: string, slug: string): void {
         try {
           let html = fs.readFileSync(full, 'utf-8');
           if (html.includes('vibe-analytics.js')) continue;
-          if (html.includes('</body>')) {
-            html = html.replace('</body>', scriptTag + '\n</body>');
-            fs.writeFileSync(full, html);
-          }
+          html = insertBeforeHtmlEndTag(html, 'body', scriptTag);
+          fs.writeFileSync(full, html);
         } catch { /* skip unreadable files */ }
       }
     }
@@ -529,156 +692,38 @@ export function injectVibeAnalyticsScript(dir: string, slug: string): void {
   walk(dir);
 }
 
-/**
- * Publish a PREVIEW deployment: move from preview subdomain to live site.
- * Handles backup, script injection, DB transaction, email notification.
- */
-export async function publishDeploy(deploymentId: string): Promise<void> {
-  const deployment = await prisma.deployment.findUnique({
-    where: { id: deploymentId },
-    include: { project: { include: { user: true, domains: { where: { verified: true, sslStatus: 'ACTIVE' }, select: { hostname: true }, take: 1 } } } },
-  });
-
-  if (!deployment) throw new Error('Deployment not found');
-  if (deployment.status !== 'PREVIEW') throw new Error('Only PREVIEW deployments can be published');
-  if (!deployment.previewSlug) throw new Error('Preview slug missing');
-
-  const { project } = deployment;
-  const user = project.user;
-  const limits = getPlanLimits(user.plan, user.isAdmin);
-
-  const previewDir = path.join(config.sitesDir, deployment.previewSlug);
-  if (!fs.existsSync(previewDir)) throw new Error('Preview files not found');
-
-  const siteDir = path.join(config.sitesDir, project.slug);
-
-  // Backup current live version before replacing
-  if (fs.existsSync(siteDir)) {
-    const backupDir = path.join(config.backupsDir, project.slug, `v${project.currentVersion}`);
-    if (!fs.existsSync(backupDir)) {
-      fs.mkdirSync(path.dirname(backupDir), { recursive: true });
-      fs.renameSync(siteDir, backupDir);
-    } else {
-      fs.rmSync(siteDir, { recursive: true, force: true });
-    }
-  }
-
-  // Move preview → live
-  fs.renameSync(previewDir, siteDir);
-
-  // Inject scripts (forms, patches, analytics, metrika)
-  try { injectVibeFormsScript(siteDir, project.slug, project.metrikaId); } catch { /* non-critical */ }
-  try { injectVibePatchesScript(siteDir, project.slug); } catch { /* non-critical */ }
-  try { injectVibeAnalyticsScript(siteDir, project.slug); } catch { /* non-critical */ }
-  if (project.metrikaId) {
-    try { injectYandexMetrika(siteDir, project.metrikaId); } catch { /* non-critical */ }
-  }
-
-  // Set Nginx permissions
-  try { setNginxPermissions(siteDir); } catch { /* non-critical */ }
-
-  // Atomic DB transaction: mark LIVE, increment version, recalculate storage
-  await prisma.$transaction(async (tx) => {
-    await tx.deployment.updateMany({
-      where: { projectId: project.id, status: 'LIVE', id: { not: deploymentId } },
-      data: { status: 'SUPERSEDED' },
-    });
-
-    await tx.deployment.update({
-      where: { id: deploymentId },
-      data: { status: 'LIVE', previewSlug: null },
-    });
-
-    await tx.project.update({
-      where: { id: project.id },
-      data: {
-        status: 'LIVE',
-        sizeBytes: Number(deployment.sizeBytes),
-        fileCount: deployment.fileCount,
-        currentVersion: { increment: 1 },
-        publishedAt: new Date(),
-      },
-    });
-
-    const agg = await tx.project.aggregate({
-      where: { userId: user.id },
-      _sum: { sizeBytes: true },
-    });
-    await tx.user.update({
-      where: { id: user.id },
-      data: { storageUsed: Number(agg._sum.sizeBytes || 0) },
-    });
-  });
-
-  // Cleanup old backups
-  const newVersion = project.currentVersion + 1;
-  cleanupOldBackups(project.slug, newVersion, limits.maxVersions);
-
-  // Email notification
-  const customDomain = project.domains[0]?.hostname ?? null;
-  sendEmailOnce({
-    dedupeKey: `deploy_live:deployment:${deployment.id}`,
-    eventType: 'deploy_live',
-    recipientEmail: user.email,
-    userId: user.id,
-    category: 'transactional',
-    payload: { projectId: project.id, deploymentId: deployment.id, customDomain },
-  }, () => sendDeployNotification(user.email, project.title, project.slug, customDomain)).catch(() => {});
-
-  logger.info(`Published preview ${deployment.previewSlug} → ${project.slug}`);
-}
-
-/**
- * Cleanup stale preview directories (older than 24 hours).
- * Uses lstatSync to avoid following symlinks, and updates DB records.
- */
-export async function cleanupStalePreviews(): Promise<void> {
-  const sitesDir = config.sitesDir;
-  const maxAge = 24 * 60 * 60 * 1000; // 24 hours
-  try {
-    for (const entry of fs.readdirSync(sitesDir, { withFileTypes: true })) {
-      if (!entry.name.startsWith('pv-')) continue;
-      const dir = path.join(sitesDir, entry.name);
-      const stat = fs.lstatSync(dir); // lstat: don't follow symlinks
-
-      // Skip symlinks — previews should never be symlinks, but clean DB record
-      if (stat.isSymbolicLink()) {
-        logger.warn(`Skipping symbolic link in preview cleanup: ${entry.name}`);
-        try {
-          await prisma.deployment.updateMany({
-            where: { previewSlug: entry.name, status: 'PREVIEW' },
-            data: { status: 'FAILED', errorMessage: 'Превью недоступно', previewSlug: null },
-          });
-        } catch { /* best-effort */ }
-        continue;
-      }
-      if (!stat.isDirectory()) continue;
-
-      if (Date.now() - stat.mtimeMs > maxAge) {
-        fs.rmSync(dir, { recursive: true, force: true });
-        // Mark the deployment as FAILED so UI doesn't show stale "Опубликовать" button
-        try {
-          await prisma.deployment.updateMany({
-            where: { previewSlug: entry.name, status: 'PREVIEW' },
-            data: { status: 'FAILED', errorMessage: 'Превью истекло (24ч)', previewSlug: null },
-          });
-        } catch { /* best-effort DB cleanup */ }
-        logger.info(`Cleaned up stale preview: ${entry.name}`);
-      }
-    }
-  } catch (err) {
-    logger.warn('Preview cleanup error', { error: err instanceof Error ? err.message : String(err) });
-  }
-}
-
 export function deleteProjectFiles(slug: string): void {
-  const siteDir = path.join(config.sitesDir, slug);
-  const backupDir = path.join(config.backupsDir, slug);
+  safeRemoveChildDir(config.sitesDir, slug);
+  safeRemoveChildDir(config.backupsDir, slug);
+}
 
-  if (fs.existsSync(siteDir)) {
-    fs.rmSync(siteDir, { recursive: true, force: true });
-  }
-  if (fs.existsSync(backupDir)) {
-    fs.rmSync(backupDir, { recursive: true, force: true });
+/**
+ * On worker boot, mark any deployment that was caught mid-flight (PM2 crash,
+ * server reboot) as FAILED — prevents projects from staying in PROCESSING
+ * forever and shows the user an actionable error.
+ */
+export async function recoverStalledDeployments(): Promise<void> {
+  const STUCK_THRESHOLD_MS = 10 * 60 * 1000;
+  const cutoff = new Date(Date.now() - STUCK_THRESHOLD_MS);
+  const stale = await prisma.deployment.findMany({
+    where: {
+      status: { in: ["PENDING", "EXTRACTING", "BUILDING"] },
+      createdAt: { lt: cutoff },
+    },
+    select: { id: true, projectId: true },
+  });
+  if (stale.length === 0) return;
+  logger.warn(`Recovering ${stale.length} stalled deployments`, {
+    ids: stale.map((s) => s.id),
+  });
+  for (const d of stale) {
+    try {
+      await failDeploy(d.id, d.projectId, "Восстановлено после рестарта сервера. Запустите деплой заново.");
+    } catch (err) {
+      logger.error("recoverStalledDeployments: failDeploy errored", {
+        deploymentId: d.id,
+        error: String(err),
+      });
+    }
   }
 }

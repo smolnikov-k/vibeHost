@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+permissions:
+  contents: read
+
+concurrency:
+  # Один прогон на ветку — новые пуши отменяют старые
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (tsc + vitest)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+
+      - name: Type-check
+        run: ./node_modules/.bin/tsc --noEmit
+
+      - name: Unit tests (vitest)
+        run: ./node_modules/.bin/vitest run
+        env:
+          JWT_SECRET: ci-test-secret-not-real
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci
+          REDIS_URL: redis://localhost:6379/0
+          PRODAMUS_SECRET: ci-test
+          NODE_ENV: test
+
+  frontend:
+    name: Frontend (build + lint)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - run: npm ci --no-audit --no-fund
+
+      - name: Next.js build (production)
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: https://hostingvibe.ru/api
+          NEXT_PUBLIC_SITE_URL: https://hostingvibe.ru

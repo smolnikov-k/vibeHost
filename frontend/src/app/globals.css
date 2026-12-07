@@ -90,3 +90,26 @@ html.dark {
     scroll-behavior: auto;
   }
 }
+
+/* Safety fallback for animejs-driven card fade-ins
+ * If JS fails to run (prefers-reduced-motion, hydration error, network race) the card
+ * is forced visible after 1.5s so it never stays invisible. animejs sets inline style
+ * which wins over this CSS animation when JS works. (added 2026-05-10) */
+@keyframes vibe-card-safety-show {
+  to { opacity: 1; }
+}
+.project-card.opacity-0,
+.gallery-card.opacity-0,
+.blog-card.opacity-0,
+.opacity-0[data-card] {
+  animation: vibe-card-safety-show 0.01s linear 1.5s forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .project-card.opacity-0,
+  .gallery-card.opacity-0,
+  .blog-card.opacity-0,
+  .opacity-0[data-card] {
+    animation: none;
+    opacity: 1 !important;
+  }
+}

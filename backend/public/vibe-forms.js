@@ -19,9 +19,6 @@
 
   var API_BASE = 'https://hostingvibe.ru/api';
   var API = API_BASE + '/forms/';
-  var QUEUE_KEY = '__vibe_form_queue';
-  var MAX_RETRIES = 3;
-  var RETRY_DELAY = 2000;
   var script = document.currentScript;
   var autoMode = script && script.hasAttribute('data-vibe-auto');
   var globalSlug = script && script.getAttribute('data-slug');
@@ -160,126 +157,31 @@
     return 'Форма';
   }
 
-  // --- Capture form data synchronously from a form element ---
-  function captureFormData(form) {
-    var data = new FormData(form);
-    var json = {};
-    data.forEach(function (value, key) {
-      json[key] = value;
-    });
-    json['_vibe_form_name'] = detectFormName(form);
-    return json;
-  }
-
-  // --- Check if captured json has any real (non-internal) fields with values ---
-  function hasRealData(json) {
-    for (var key in json) {
-      if (key.charAt(0) === '_' && key.indexOf('_vibe_') === 0) continue;
-      if (json[key] && String(json[key]).trim() !== '') return true;
-    }
-    return false;
-  }
-
-  // --- localStorage queue for failed submissions ---
-  function loadQueue() {
-    try {
-      var raw = localStorage.getItem(QUEUE_KEY);
-      return raw ? JSON.parse(raw) : [];
-    } catch (e) { return []; }
-  }
-
-  function saveQueue(queue) {
-    try {
-      // Keep max 50 entries, drop oldest
-      if (queue.length > 50) queue = queue.slice(-50);
-      localStorage.setItem(QUEUE_KEY, JSON.stringify(queue));
-    } catch (e) { /* storage full or disabled */ }
-  }
-
-  function enqueue(slug, json) {
-    var queue = loadQueue();
-    queue.push({ slug: slug, data: json, ts: Date.now() });
-    saveQueue(queue);
-  }
-
-  // --- Send with retry ---
-  function postForm(slug, json, attempt) {
-    if (!attempt) attempt = 1;
-    return fetch(API + slug, {
-      method: 'POST',
-      mode: 'cors',
-      keepalive: true,
-      headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'VibeForm' },
-      body: JSON.stringify(json),
-    }).then(function (res) {
-      if (!res.ok && attempt < MAX_RETRIES) {
-        return new Promise(function (resolve) {
-          setTimeout(function () { resolve(postForm(slug, json, attempt + 1)); }, RETRY_DELAY * attempt);
-        });
-      }
-      return res;
-    }).catch(function (err) {
-      if (attempt < MAX_RETRIES) {
-        return new Promise(function (resolve) {
-          setTimeout(function () { resolve(postForm(slug, json, attempt + 1)); }, RETRY_DELAY * attempt);
-        });
-      }
-      throw err;
-    });
-  }
-
-  // --- Flush queued submissions from localStorage ---
-  function flushQueue() {
-    var queue = loadQueue();
-    if (!queue.length) return;
-
-    // Remove entries older than 24h
-    var cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    queue = queue.filter(function (item) { return item.ts > cutoff; });
-
-    if (!queue.length) {
-      saveQueue([]);
-      return;
-    }
-
-    var remaining = [];
-    var sending = queue.slice(); // copy
-    saveQueue([]); // clear immediately to avoid double-send on parallel loads
-
-    sending.forEach(function (item) {
-      postForm(item.slug, item.data, 1).catch(function () {
-        remaining.push(item);
-        saveQueue(remaining);
-      });
-    });
-  }
-
   function sendData(form) {
-    // Capture form data synchronously — the site's own handler may reset the form
-    var json = captureFormData(form);
-
-    // Don't send empty forms
-    if (!hasRealData(json)) return;
-
     ensureSiteContext().then(function (context) {
       var slug = sanitizeSlug(form.getAttribute('data-vibe-slug')) || (context && context.slug) || getLocalContext().slug;
       if (!slug) return;
 
-      // Save to queue first as safety net
-      enqueue(slug, json);
-
-      postForm(slug, json, 1).then(function () {
-        // Success — remove from queue
-        var queue = loadQueue();
-        // Remove the entry we just sent (match by data+slug)
-        var jsonStr = JSON.stringify(json);
-        queue = queue.filter(function (item) {
-          return !(item.slug === slug && JSON.stringify(item.data) === jsonStr);
-        });
-        saveQueue(queue);
-      }).catch(function () {
-        // Already in queue, will retry on next page load
+      var data = new FormData(form);
+      var json = {};
+      data.forEach(function (value, key) {
+        json[key] = value;
       });
+
+      // Добавляем имя формы
+      json['_vibe_form_name'] = detectFormName(form);
+
+      // Тихо отправляем — не мешаем сайту
+      fetch(API + slug, {
+        method: 'POST',
+        mode: 'cors',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'VibeForm',
+        },
+        body: JSON.stringify(json),
+      }).catch(function () {});
     });
   }
 
@@ -315,12 +217,6 @@
   function bindManualForm(form) {
     form.addEventListener('submit', function (e) {
       e.preventDefault();
-      // Capture form data synchronously — the site's own handler may reset the form
-      var json = captureFormData(form);
-
-      // Don't send empty forms
-      if (!hasRealData(json)) return;
-
       var btn = form.querySelector('[type="submit"]');
       if (btn) {
         btn.disabled = true;
@@ -335,21 +231,24 @@
           return;
         }
 
-        // Save to queue first as safety net
-        enqueue(slug, json);
+        var data = new FormData(form);
+        var json = {};
+        data.forEach(function (value, key) {
+          json[key] = value;
+        });
 
-        postForm(slug, json, 1)
+        json['_vibe_form_name'] = detectFormName(form);
+
+        fetch(API + slug, {
+          method: 'POST',
+          mode: 'cors',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'VibeForm' },
+          body: JSON.stringify(json),
+        })
         .then(function (res) { return res.json(); })
         .then(function (result) {
           if (result.success) {
-            // Remove from queue on success
-            var queue = loadQueue();
-            var jsonStr = JSON.stringify(json);
-            queue = queue.filter(function (item) {
-              return !(item.slug === slug && JSON.stringify(item.data) === jsonStr);
-            });
-            saveQueue(queue);
-
             sendMetrikaGoal(detectFormName(form));
             var redirect = form.getAttribute('data-vibe-redirect');
             if (redirect) { location.href = redirect; return; }
@@ -364,7 +263,6 @@
           }
         })
         .catch(function () {
-          // Already in queue, will retry on next page load
           if (btn) { btn.disabled = false; btn.textContent = btn.dataset.vibeOrigText || 'Отправить'; }
         });
       });
@@ -378,8 +276,6 @@
       initAuto();
     }
     initManual();
-    // Flush any queued submissions from previous failed attempts
-    flushQueue();
   }
 
   if (document.readyState === 'loading') {

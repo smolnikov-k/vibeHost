@@ -8,35 +8,41 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  passwordHash String   @map("password_hash")
-  displayName  String?  @map("display_name")
-  phone        String?
-  plan         Plan     @default(FREE)
-  isAdmin      Boolean  @default(false) @map("is_admin")
-  storageUsed  BigInt   @default(0) @map("storage_used")
-  storageLimit BigInt   @default(52428800) @map("storage_limit") // 50 MB
-  aiCredits    Int      @default(10) @map("ai_credits")
-  lastActiveAt DateTime? @map("last_active_at")
-  tokenVersion Int      @default(0) @map("token_version")
-  emailOptOut  Boolean  @default(false) @map("email_opt_out")
-  emailVerified     Boolean   @default(false) @map("email_verified")
-  emailVerifyCode   String?   @map("email_verify_code")
+  id                 String    @id @default(cuid())
+  email              String    @unique
+  passwordHash       String    @map("password_hash")
+  displayName        String?   @map("display_name")
+  phone              String?
+  plan               Plan      @default(FREE)
+  isAdmin            Boolean   @default(false) @map("is_admin")
+  storageUsed        BigInt    @default(0) @map("storage_used")
+  storageLimit       BigInt    @default(104857600) @map("storage_limit") // 100 MB
+  aiCredits          Int       @default(10) @map("ai_credits")
+  lastActiveAt       DateTime? @map("last_active_at")
+  tokenVersion       Int       @default(0) @map("token_version")
+  emailOptOut        Boolean   @default(false) @map("email_opt_out")
+  emailVerified      Boolean   @default(false) @map("email_verified")
+  emailVerifyCode    String?   @map("email_verify_code")
   emailVerifyExpires DateTime? @map("email_verify_expires")
-  createdAt    DateTime @default(now()) @map("created_at")
-  updatedAt    DateTime @updatedAt @map("updated_at")
+  yandexId           String?   @unique @map("yandex_id")
+  avatarUrl          String?   @map("avatar_url")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
 
-  projects       Project[]
-  domains        Domain[]
-  subscription   Subscription?
-  passwordResets PasswordReset[]
-  projectLikes   ProjectLike[]
-  isBanned     Boolean  @default(false) @map("is_banned")
-  telegramLink   TelegramLink?
-  emailEvents    EmailEvent[]
-  articles       Article[]
-  adminLogs      AdminAuditLog[] @relation("adminLogs")
+  projects        Project[]
+  domains         Domain[]
+  subscription    Subscription?
+  passwordResets  PasswordReset[]
+  projectLikes    ProjectLike[]
+  isBanned        Boolean         @default(false) @map("is_banned")
+  telegramLink    TelegramLink?
+  emailEvents     EmailEvent[]
+  articles        Article[]
+  adminLogs       AdminAuditLog[] @relation("adminLogs")
+  referralCode    ReferralCode?
+  referralAsRefee Referral?       @relation("referredUser")
+  supportConversations SupportConversation[]
+  ameliSessions        AmeliSession[]
 
   @@index([email])
   @@index([plan])
@@ -52,27 +58,27 @@ enum Plan {
 }
 
 model Project {
-  id             String        @id @default(cuid())
-  userId         String        @map("user_id")
-  user           User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  slug           String        @unique
-  title          String
-  description    String?
-  sizeBytes      BigInt        @default(0) @map("size_bytes")
-  fileCount      Int           @default(0) @map("file_count")
-  status         ProjectStatus @default(UPLOADING)
-  isPublic       Boolean       @default(false) @map("is_public")
-  tags           String[]      @default([])
-  likes          Int           @default(0)
-  views          Int           @default(0)
-  currentVersion    Int           @default(0) @map("current_version")
-  passwordHash      String?       @map("password_hash")
-  passwordEnabled   Boolean       @default(false) @map("password_enabled")
-  metrikaId         String?       @map("metrika_id")
-  expiresAt         DateTime?     @map("expires_at")
-  createdAt      DateTime      @default(now()) @map("created_at")
-  updatedAt      DateTime      @updatedAt @map("updated_at")
-  publishedAt    DateTime?     @map("published_at")
+  id              String        @id @default(cuid())
+  userId          String        @map("user_id")
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slug            String        @unique
+  title           String
+  description     String?
+  sizeBytes       BigInt        @default(0) @map("size_bytes")
+  fileCount       Int           @default(0) @map("file_count")
+  status          ProjectStatus @default(UPLOADING)
+  isPublic        Boolean       @default(false) @map("is_public")
+  tags            String[]      @default([])
+  likes           Int           @default(0)
+  views           Int           @default(0)
+  currentVersion  Int           @default(0) @map("current_version")
+  passwordHash    String?       @map("password_hash")
+  passwordEnabled Boolean       @default(false) @map("password_enabled")
+  metrikaId       String?       @map("metrika_id")
+  expiresAt       DateTime?     @map("expires_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+  publishedAt     DateTime?     @map("published_at")
 
   deployments     Deployment[]
   domains         Domain[]
@@ -83,6 +89,7 @@ model Project {
   editorPages     EditorPage[]
   visualPatches   VisualPatch[]
   qrCodes         QrCode[]
+  ameliSessions   AmeliSession[]
 
   @@index([userId])
   @@index([slug])
@@ -113,7 +120,6 @@ model Deployment {
   errorMessage String?      @map("error_message")
   buildLog     String?      @map("build_log")
   zipHash      String?      @map("zip_hash")
-  previewSlug  String?      @unique @map("preview_slug")
   createdAt    DateTime     @default(now()) @map("created_at")
 
   @@index([projectId])
@@ -128,26 +134,25 @@ enum DeployStatus {
   PENDING
   EXTRACTING
   BUILDING
-  PREVIEW
   LIVE
   FAILED
   SUPERSEDED
 }
 
 model Domain {
-  id          String    @id @default(cuid())
-  projectId   String    @map("project_id")
-  project     Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  userId      String    @map("user_id")
-  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  hostname    String    @unique
-  verified    Boolean   @default(false)
-  verifyToken String?   @map("verify_token")
-  verifiedAt  DateTime? @map("verified_at")
-  sslStatus   SslStatus @default(PENDING) @map("ssl_status")
+  id           String    @id @default(cuid())
+  projectId    String    @map("project_id")
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId       String    @map("user_id")
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hostname     String    @unique
+  verified     Boolean   @default(false)
+  verifyToken  String?   @map("verify_token")
+  verifiedAt   DateTime? @map("verified_at")
+  sslStatus    SslStatus @default(PENDING) @map("ssl_status")
   sslExpiresAt DateTime? @map("ssl_expires_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
 
   @@index([hostname])
   @@index([projectId])
@@ -165,25 +170,35 @@ enum SslStatus {
 }
 
 model Subscription {
-  id                  String    @id @default(cuid())
-  userId              String    @unique @map("user_id")
-  user                User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id                     String    @id @default(cuid())
+  userId                 String    @unique @map("user_id")
+  user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   prodamusOrderId        String?   @map("prodamus_order_id")
   prodamusSubscriptionId String?   @map("prodamus_subscription_id")
   status                 SubStatus @default(INACTIVE)
-  priceRub            Int       @default(386) @map("price_rub")
-  billingPeriod       Int       @default(1) @map("billing_period")
-  currentPeriodStart  DateTime? @map("current_period_start")
-  currentPeriodEnd    DateTime? @map("current_period_end")
-  cancelledAt         DateTime? @map("cancelled_at")
-  createdAt           DateTime  @default(now()) @map("created_at")
-  updatedAt           DateTime  @updatedAt @map("updated_at")
+  priceRub               Int       @default(386) @map("price_rub")
+  billingPeriod          Int       @default(1) @map("billing_period")
+  currentPeriodStart     DateTime? @map("current_period_start")
+  currentPeriodEnd       DateTime? @map("current_period_end")
+  cancelledAt            DateTime? @map("cancelled_at")
+  yookassaPaymentMethodId String?  @map("yookassa_payment_method_id")
+  autoRenew              Boolean   @default(false) @map("auto_renew")
+  renewalConsentAt       DateTime? @map("renewal_consent_at")
+  renewalAttempts        Int       @default(0) @map("renewal_attempts")
+  nextRenewalAttemptAt   DateTime? @map("next_renewal_attempt_at")
+  renewalIdempotencyKey  String?   @map("renewal_idempotency_key")
+  renewalPaymentId       String?   @map("renewal_payment_id")
+  lastRenewalError       String?   @map("last_renewal_error")
+  renewalReminderSentAt  DateTime? @map("renewal_reminder_sent_at")
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
   @@index([userId])
   @@index([status])
   @@index([currentPeriodEnd])
   @@index([status, currentPeriodEnd])
   @@index([prodamusSubscriptionId])
+  @@index([autoRenew, currentPeriodEnd])
   @@map("subscriptions")
 }
 
@@ -226,14 +241,14 @@ model PageView {
 }
 
 model Report {
-  id        String       @id @default(cuid())
-  projectId String       @map("project_id")
-  project   Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  reason    ReportReason
-  message   String?
-  reporterIp String      @map("reporter_ip")
-  status    ReportStatus @default(PENDING)
-  createdAt DateTime     @default(now()) @map("created_at")
+  id         String       @id @default(cuid())
+  projectId  String       @map("project_id")
+  project    Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  reason     ReportReason
+  message    String?
+  reporterIp String       @map("reporter_ip")
+  status     ReportStatus @default(PENDING)
+  createdAt  DateTime     @default(now()) @map("created_at")
 
   @@index([projectId])
   @@index([status])
@@ -258,13 +273,13 @@ enum ReportStatus {
 }
 
 model TelegramLink {
-  id        String   @id @default(cuid())
-  userId    String   @unique @map("user_id")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  chatId    String   @unique @map("chat_id")
-  username  String?
-  linkCode  String   @unique @map("link_code")
-  linkedAt  DateTime @default(now()) @map("linked_at")
+  id       String   @id @default(cuid())
+  userId   String   @unique @map("user_id")
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chatId   String   @unique @map("chat_id")
+  username String?
+  linkCode String   @unique @map("link_code")
+  linkedAt DateTime @default(now()) @map("linked_at")
 
   @@map("telegram_links")
 }
@@ -287,7 +302,7 @@ model EditorPage {
   id        String   @id @default(cuid())
   projectId String   @map("project_id")
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  path      String   // "index.html", "about.html"
+  path      String // "index.html", "about.html"
   gjsData   Json?    @map("gjs_data")
   updatedAt DateTime @updatedAt @map("updated_at")
 
@@ -297,20 +312,18 @@ model EditorPage {
 }
 
 model PasswordReset {
-  id        String   @id @default(cuid())
-  userId    String   @map("user_id")
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  token     String   @unique
-  expiresAt DateTime @map("expires_at")
+  id        String    @id @default(cuid())
+  userId    String    @map("user_id")
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String    @unique
+  expiresAt DateTime  @map("expires_at")
   usedAt    DateTime? @map("used_at")
-  createdAt DateTime @default(now()) @map("created_at")
+  createdAt DateTime  @default(now()) @map("created_at")
 
   @@index([token])
   @@index([userId])
   @@map("password_resets")
 }
-
-
 
 enum EmailEventStatus {
   PENDING
@@ -349,7 +362,7 @@ enum PaymentEventStatus {
 
 model PaymentEvent {
   id              String             @id @default(cuid())
-  provider        String             @default("prodamus")
+  provider        String             @default("yookassa")
   providerEventId String             @map("provider_event_id")
   orderId         String?            @map("order_id")
   status          PaymentEventStatus @default(PROCESSING)
@@ -369,7 +382,7 @@ model VisualPatch {
   project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
   selector  String
   xpath     String?
-  type      String   // "text" | "image" | "hide"
+  type      String // "text" | "image" | "hide"
   content   String?
   enabled   Boolean  @default(true)
   order     Int      @default(0)
@@ -382,10 +395,10 @@ model VisualPatch {
 }
 
 model QrCode {
-  id        String   @id @default(cuid())
-  projectId String   @map("project_id")
-  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  name      String   @default("QR-код")
+  id        String  @id @default(cuid())
+  projectId String  @map("project_id")
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name      String  @default("QR-код")
 
   // UTM
   utmSource   String? @map("utm_source")
@@ -452,4 +465,129 @@ model AdminAuditLog {
   @@index([adminId])
   @@index([createdAt])
   @@map("admin_audit_logs")
+}
+
+// ============ REFERRAL PROGRAM ============
+// Награда — AI-credits (не общие credits): VibeHosting монетизация = подписка PRO + AI-pack.
+
+model ReferralCode {
+  id        String     @id @default(cuid())
+  userId    String     @unique @map("user_id")
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  code      String     @unique
+  createdAt DateTime   @default(now()) @map("created_at")
+  referrals Referral[]
+
+  @@map("referral_codes")
+}
+
+model Referral {
+  id              String            @id @default(cuid())
+  codeId          String            @map("code_id")
+  code            ReferralCode      @relation(fields: [codeId], references: [id], onDelete: Cascade)
+  referrerId      String            @map("referrer_id")
+  referredUserId  String            @unique @map("referred_user_id")
+  referredUser    User              @relation("referredUser", fields: [referredUserId], references: [id], onDelete: Cascade)
+  earnedAiCredits Int               @default(0) @map("earned_ai_credits")
+  createdAt       DateTime          @default(now()) @map("created_at")
+  payments        ReferralPayment[]
+
+  @@index([referrerId])
+  @@map("referrals")
+}
+
+model ReferralPayment {
+  id         String   @id @default(cuid())
+  referralId String   @map("referral_id")
+  referral   Referral @relation(fields: [referralId], references: [id], onDelete: Cascade)
+  paymentId  String   @unique @map("payment_id")
+  amountRub  Decimal  @map("amount_rub") @db.Decimal(12, 2)
+  aiCredits  Int      @map("ai_credits")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@map("referral_payments")
+}
+
+// ─── Web support chat ───────────────────────────────────────────────
+
+enum SupportConversationStatus {
+  OPEN
+  CLOSED
+}
+
+enum SupportSender {
+  USER
+  AGENT
+}
+
+model SupportConversation {
+  id                 String                    @id @default(cuid())
+  visitorKey         String                    @unique @map("visitor_key")
+  userId             String?                   @map("user_id")
+  user               User?                     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  name               String?
+  email              String?
+  status             SupportConversationStatus @default(OPEN)
+  pageUrl            String?                   @map("page_url")
+  userAgent          String?                   @map("user_agent")
+  lastSeenAt         DateTime?                 @map("last_seen_at")
+  lastUserMessageAt  DateTime?                 @map("last_user_message_at")
+  lastAgentMessageAt DateTime?                 @map("last_agent_message_at")
+  createdAt          DateTime                  @default(now()) @map("created_at")
+  updatedAt          DateTime                  @updatedAt @map("updated_at")
+
+  messages SupportMessage[]
+
+  @@index([userId])
+  @@index([status, updatedAt])
+  @@map("support_conversations")
+}
+
+model SupportMessage {
+  id                String              @id @default(cuid())
+  conversationId    String              @map("conversation_id")
+  conversation      SupportConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender            SupportSender
+  text              String
+  telegramMessageId String?             @map("telegram_message_id")
+  createdAt         DateTime            @default(now()) @map("created_at")
+
+  @@index([conversationId, createdAt])
+  @@map("support_messages")
+}
+
+model AmeliSession {
+  id              String         @id @default(cuid())
+  projectId       String         @map("project_id")
+  project         Project        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId          String         @map("user_id")
+  user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title           String         @default("Новый диалог")
+  model           String         @default("capy-flash")
+  status          String         @default("IDLE")
+  hasDraftChanges Boolean        @default(false) @map("has_draft_changes")
+  lastError       String?        @map("last_error")
+  createdAt       DateTime       @default(now()) @map("created_at")
+  updatedAt       DateTime       @updatedAt @map("updated_at")
+  messages        AmeliMessage[]
+
+  @@index([projectId, updatedAt])
+  @@index([userId])
+  @@map("ameli_sessions")
+}
+
+model AmeliMessage {
+  id             String       @id @default(cuid())
+  sessionId      String       @map("session_id")
+  session        AmeliSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role           String
+  content        String       @db.Text
+  toolCalls      Json?        @map("tool_calls")
+  changedFiles   String[]     @default([]) @map("changed_files")
+  creditsCharged Int          @default(0) @map("credits_charged")
+  modelUsed      String?      @map("model_used")
+  createdAt      DateTime     @default(now()) @map("created_at")
+
+  @@index([sessionId, createdAt])
+  @@map("ameli_messages")
 }

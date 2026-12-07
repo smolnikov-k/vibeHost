@@ -4,7 +4,7 @@ export default function OfferPage() {
   return (
     <article className="prose prose-sm prose-gray dark:prose-invert max-w-none">
       <h1 className="dark:text-white">Публичная оферта</h1>
-      <p className="text-gray-500 dark:text-gray-400 text-sm">Дата вступления в силу: 1 марта 2026 г.</p>
+      <p className="text-gray-500 dark:text-gray-400 text-sm">Дата вступления в силу: 10 мая 2026 г.</p>
 
       <h2>1. Предмет оферты</h2>
       <p>
@@ -32,7 +32,7 @@ export default function OfferPage() {
         включая НДС (при применимости).
       </p>
       <p>
-        Оплата производится через платёжный сервис Prodamus. Подписка продлевается автоматически.
+        Оплата производится через платёжный сервис. Подписка продлевается автоматически.
         Заказчик может отменить подписку в любое время в личном кабинете.
       </p>
 
@@ -67,8 +67,11 @@ export default function OfferPage() {
 
       <h2>8. Реквизиты Исполнителя</h2>
       <p>
-        ИП Смольников К.В.<br />
-        Email: admin@hostingvibe.ru
+        ИП Смольников Кирилл Георгиевич<br />
+        ИНН: 027320091965<br />
+        ОГРНИП: 326028000236457<br />
+        Email: admin@hostingvibe.ru<br />
+        Сайт: hostingvibe.ru
       </p>
     </article>
   );

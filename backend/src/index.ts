@@ -1,8 +1,10 @@
 import 'dotenv/config';
+import { initSentry } from './services/sentry-init';
+initSentry();
 import { config } from './config';
 import { runCleanupWorker } from './services/cleanup';
+import { reconcileLiveSites } from './services/site-reconciler.service';
 import { runEngagementWorker } from './services/engagement-worker';
-import { cleanupStalePreviews } from './services/deploy.service';
 import { initTelegramBot } from './services/telegram.service';
 import logger from './services/logger';
 import { createApp } from './app/create-app';
@@ -13,10 +15,9 @@ const app = createApp();
 
 const server = app.listen(+config.port, config.host, () => {
   logger.info(`Backend started on ${config.host}:${config.port}`);
+  void reconcileLiveSites().catch((err) => logger.error('Initial site reconcile failed', { error: err }));
   runCleanupWorker();
   runEngagementWorker();
-  cleanupStalePreviews().catch(err => logger.warn('Startup preview cleanup failed', { error: String(err) }));
-  setInterval(() => cleanupStalePreviews().catch(err => logger.warn('Scheduled preview cleanup failed', { error: String(err) })), 6 * 60 * 60 * 1000);
   initTelegramBot();
 });
 

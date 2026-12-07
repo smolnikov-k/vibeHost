@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import { prisma } from '../lib/prisma';
 import { config } from '../config';
 import {
@@ -6,6 +8,8 @@ import {
 } from './email.service';
 import { sendEmailOnce } from './email-events.service';
 import logger from './logger';
+import { processDueRenewals, sendRenewalReminders } from './yookassa-renewals';
+import { reconcileLiveSites } from './site-reconciler.service';
 
 const INTERVAL_MS = 15 * 60 * 1000; // 15 минут
 
@@ -16,13 +20,23 @@ function dateKey(date: Date | null | undefined): string {
 
 async function runCleanup() {
   try {
+    await reconcileLiveSites().catch((err) => {
+      logger.error('Periodic site reconcile failed', { error: err instanceof Error ? err.message : String(err) });
+    });
     const now = new Date();
     const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+    await processDueRenewals(now).catch((err) => {
+      logger.error('YooKassa renewal worker failed', { error: err instanceof Error ? err.message : String(err) });
+    });
+    await sendRenewalReminders(now).catch((err) => {
+      logger.error('YooKassa renewal reminders failed', { error: err instanceof Error ? err.message : String(err) });
+    });
 
     // ─── Subscription: expiring in <=3 days ───────────────────
     const expiringSubs = await prisma.subscription.findMany({
       where: {
         status: 'ACTIVE',
+        autoRenew: false,
         currentPeriodEnd: { gt: now, lte: threeDaysFromNow },
       },
       include: { user: true },
@@ -30,8 +44,6 @@ async function runCleanup() {
 
     for (const sub of expiringSubs) {
       if (!sub.currentPeriodEnd) continue;
-      // Skip expiring reminders for subscriptions with auto-payment — Prodamus will renew automatically
-      if (sub.prodamusSubscriptionId) continue;
       const daysLeft = Math.ceil((sub.currentPeriodEnd.getTime() - now.getTime()) / (24 * 60 * 60 * 1000));
       const dedupeKey = `sub_expiring:sub:${sub.id}:period:${dateKey(sub.currentPeriodEnd)}:d${daysLeft}`;
 
@@ -71,21 +83,23 @@ async function runCleanup() {
     }
 
     for (const sub of expiredImmediate) {
-      // Skip auto-renew subscriptions — Prodamus will send a renewal webhook
-      if (sub.prodamusSubscriptionId && sub.status === 'ACTIVE') continue;
+      if (sub.autoRenew && sub.yookassaPaymentMethodId && sub.renewalAttempts < 3 && sub.status === 'ACTIVE') continue;
 
+      const nextStatus = sub.status === 'CANCELLED' ? 'INACTIVE' : 'PAST_DUE';
       await prisma.$transaction([
         prisma.subscription.update({
           where: { id: sub.id },
-          data: { status: 'PAST_DUE' },
+          data: { status: nextStatus },
         }),
-        prisma.user.update({
-          where: { id: sub.userId },
-          data: {
-            plan: 'FREE',
-            storageLimit: BigInt(config.free.maxTotalStorage),
-          },
-        }),
+        ...(sub.user.plan !== 'FREE' ? [
+          prisma.user.update({
+            where: { id: sub.userId },
+            data: {
+              plan: 'FREE',
+              storageLimit: BigInt(config.free.maxTotalStorage),
+            },
+          }),
+        ] : []),
       ]);
 
       const dedupeKey = `sub_expired:sub:${sub.id}:period:${dateKey(sub.currentPeriodEnd)}`;
@@ -106,10 +120,10 @@ async function runCleanup() {
         });
       }
 
-      logger.info(`Cleanup: пользователь ${sub.userId} переведён на FREE (подписка истекла ${sub.currentPeriodEnd?.toISOString()})`);
+      logger.info(`Cleanup: пользователь ${sub.userId} переведён в ${nextStatus}/FREE (подписка истекла ${sub.currentPeriodEnd?.toISOString()})`);
     }
 
-    // ─── Subscription: expired PAST_DUE → downgrade after 3-day grace period ───
+    // ─── Subscription: expired PAST_DUE → finalize to INACTIVE after 3-day grace period ───
     const gracePeriodMs = 3 * 24 * 60 * 60 * 1000;
     const graceDeadline = new Date(now.getTime() - gracePeriodMs);
 
@@ -129,7 +143,7 @@ async function runCleanup() {
       await prisma.$transaction([
         prisma.subscription.update({
           where: { id: sub.id },
-          data: { status: 'CANCELLED' },
+          data: { status: 'INACTIVE' },
         }),
         ...(sub.user.plan !== 'FREE' ? [
           prisma.user.update({
@@ -171,6 +185,36 @@ async function runCleanup() {
     if (deletedViews.count > 0) {
       logger.info(`Cleanup: удалено ${deletedViews.count} page_views старше 90 дней`);
     }
+
+    // ─── Ameli Studio: failed archives (>24h) & stale drafts (>7d) ───
+    const failedDir = config.ameli.failedUploadsDir;
+    if (fs.existsSync(failedDir)) {
+      const failedCutoff = now.getTime() - 24 * 60 * 60 * 1000;
+      for (const name of fs.readdirSync(failedDir)) {
+        const full = path.join(failedDir, name);
+        try {
+          const st = fs.statSync(full);
+          if (st.isFile() && st.mtimeMs < failedCutoff) {
+            fs.unlinkSync(full);
+          }
+        } catch { /* ignore */ }
+      }
+    }
+
+    const draftsDir = config.ameli.draftsDir;
+    if (fs.existsSync(draftsDir)) {
+      const draftCutoff = now.getTime() - 7 * 24 * 60 * 60 * 1000;
+      for (const name of fs.readdirSync(draftsDir)) {
+        const full = path.join(draftsDir, name);
+        try {
+          const st = fs.statSync(full);
+          if (st.isDirectory() && st.mtimeMs < draftCutoff) {
+            fs.rmSync(full, { recursive: true, force: true });
+          }
+        } catch { /* ignore */ }
+      }
+    }
+
   } catch (err) {
     logger.error('Cleanup worker error:', err);
   }

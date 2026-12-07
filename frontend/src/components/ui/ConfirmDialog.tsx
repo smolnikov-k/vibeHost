@@ -17,7 +17,7 @@ interface ConfirmDialogProps {
 const variantClasses = {
   danger: 'bg-red-600 hover:bg-red-500 text-white',
   warning: 'bg-amber-500 hover:bg-amber-400 text-white',
-  default: 'bg-emerald-600 hover:bg-emerald-500 text-white',
+  default: 'bg-emerald-600 hover:bg-emerald-700 text-white',
 };
 
 export default function ConfirmDialog({

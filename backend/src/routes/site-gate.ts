@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
+import { config } from '../config';
 import bcrypt from 'bcrypt';
 import crypto from 'crypto';
 import logger from '../services/logger';
@@ -106,6 +107,7 @@ export async function siteContextGet(req: Request, res: Response) {
           slug: true,
           status: true,
           metrikaId: true,
+          user: { select: { plan: true } },
           domains: {
             where: { verified: true, sslStatus: 'ACTIVE' },
             select: { hostname: true },
@@ -123,6 +125,7 @@ export async function siteContextGet(req: Request, res: Response) {
         slug: project.slug,
         metrikaId: project.metrikaId || null,
         primaryHost: project.domains[0]?.hostname || `${project.slug}.hostingvibe.ru`,
+        showBadge: Boolean(config.freeBadgeEnabled && project.user?.plan === 'FREE'),
       });
       return;
     }
@@ -135,6 +138,7 @@ export async function siteContextGet(req: Request, res: Response) {
             slug: true,
             status: true,
             metrikaId: true,
+            user: { select: { plan: true } },
             domains: {
               where: { verified: true, sslStatus: 'ACTIVE' },
               select: { hostname: true },
@@ -155,6 +159,7 @@ export async function siteContextGet(req: Request, res: Response) {
       slug: project.slug,
       metrikaId: project.metrikaId || null,
       primaryHost: project.domains[0]?.hostname || `${project.slug}.hostingvibe.ru`,
+      showBadge: Boolean(config.freeBadgeEnabled && project.user?.plan === 'FREE'),
     });
   } catch (err) {
     logger.error('site-context error:', err);

@@ -221,7 +221,7 @@ export default function SettingsPage() {
                 <button
                   onClick={handleSaveName}
                   disabled={nameSaving}
-                  className="px-3 py-2 rounded-lg bg-emerald-500 text-white text-sm font-medium hover:bg-emerald-600 transition-colors disabled:opacity-50"
+                  className="px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-600 transition-colors disabled:opacity-50"
                 >
                   {nameSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Сохранить'}
                 </button>
@@ -266,7 +266,7 @@ export default function SettingsPage() {
                 <button
                   onClick={handleSavePhone}
                   disabled={phoneSaving}
-                  className="px-3 py-2 rounded-lg bg-emerald-500 text-white text-sm font-medium hover:bg-emerald-600 transition-colors disabled:opacity-50"
+                  className="px-3 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-600 transition-colors disabled:opacity-50"
                 >
                   {phoneSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Сохранить'}
                 </button>
@@ -371,7 +371,7 @@ export default function SettingsPage() {
               <button
                 onClick={handleChangePassword}
                 disabled={passwordSaving}
-                className="px-4 py-2 rounded-lg bg-emerald-500 text-white text-sm font-medium hover:bg-emerald-600 disabled:opacity-50 flex items-center gap-1 transition-colors"
+                className="px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-600 disabled:opacity-50 flex items-center gap-1 transition-colors"
               >
                 {passwordSaving && <Loader2 className="w-3 h-3 animate-spin" />}
                 Сменить пароль

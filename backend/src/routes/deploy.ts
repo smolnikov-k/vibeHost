@@ -7,10 +7,13 @@ import { AuthRequest } from '../middleware/auth';
 import { uploadZip } from '../middleware/upload';
 import { deployLimiter } from '../middleware/rateLimit';
 import { getPlanLimits } from '../utils/limits';
-import { processDeploy, publishDeploy } from '../services/deploy.service';
+import { processDeploy } from '../services/deploy.service';
+import { getDeployQueue } from '../lib/queue';
 import { processGithubDeploy } from '../services/github.service';
 import { acquireProjectOperationLock } from '../services/project-operation-lock';
 import { config } from '../config';
+import { resolveSafeChildDir } from '../utils/safe-fs';
+import { setNginxPermissions } from '../utils/shell';
 import logger from '../services/logger';
 
 const router = Router();
@@ -107,15 +110,28 @@ router.post('/:id/deploy', deployLimiter, uploadZip.single('file'), async (req: 
       message: 'Деплой запущен',
     });
 
-    // Process in background (non-blocking), release lock when done
-    processDeploy(deployment.id)
-      .catch(err => {
-        logger.error(`Deploy ${deployment.id} failed`, {
-          requestId,
-          error: err instanceof Error ? err.message : String(err),
-        });
-      })
-      .finally(() => { releaseLock(); });
+    // Enqueue to BullMQ (handled by vibe-deploy-worker, separate PM2 process).
+    // The endpoint no longer blocks the HTTP event loop on tar -xzf / npm ci.
+    try {
+      await getDeployQueue().add(
+        'deploy',
+        {
+          deploymentId: deployment.id,
+          projectId: project.id,
+          userId: req.userId!,
+        },
+        {
+          jobId: deployment.id,  // BullMQ dedupes — same deployment can't be enqueued twice
+        },
+      );
+    } catch (queueErr) {
+      logger.error('Failed to enqueue deploy job', {
+        requestId,
+        deploymentId: deployment.id,
+        error: queueErr instanceof Error ? queueErr.message : String(queueErr),
+      });
+    }
+    await releaseLock();
 
   } catch (err) {
     releaseLock();
@@ -146,7 +162,14 @@ router.get('/:id/deployments', async (req: AuthRequest, res: Response) => {
       take: 20,
     });
 
-    res.json(deployments.map(d => ({ ...d, sizeBytes: Number(d.sizeBytes) })));
+    const failedFiles = fs.existsSync(config.ameli.failedUploadsDir)
+      ? fs.readdirSync(config.ameli.failedUploadsDir)
+      : [];
+    res.json(deployments.map(d => ({
+      ...d,
+      sizeBytes: Number(d.sizeBytes),
+      canAutoFix: d.status === 'FAILED' && failedFiles.some(f => f.startsWith(d.id)),
+    })));
   } catch (err) {
     logger.error('List deployments error', { requestId, error: err });
     res.status(500).json({ error: 'Ошибка сервера', requestId });
@@ -195,7 +218,7 @@ router.get('/:id/deployments/:deployId/stream', async (req: AuthRequest, res: Re
     res.setHeader('X-Accel-Buffering', 'no'); // Nginx: disable proxy buffering
 
     let lastStatus = '';
-    const TERMINAL = ['LIVE', 'FAILED', 'SUPERSEDED', 'PREVIEW'];
+    const TERMINAL = ['LIVE', 'FAILED', 'SUPERSEDED'];
 
     const poll = setInterval(async () => {
       try {
@@ -204,11 +227,8 @@ router.get('/:id/deployments/:deployId/stream', async (req: AuthRequest, res: Re
 
         if (d.status !== lastStatus) {
           lastStatus = d.status;
-          const payload: Record<string, unknown> = { status: d.status, errorMessage: d.errorMessage };
-          if (TERMINAL.includes(d.status) && d.buildLog) {
-            payload.buildLog = d.buildLog;
-          }
-          res.write(`data: ${JSON.stringify(payload)}\n\n`);
+          const payload = JSON.stringify({ status: d.status, errorMessage: d.errorMessage });
+          res.write(`data: ${payload}\n\n`);
         }
 
         if (TERMINAL.includes(d.status)) {
@@ -235,45 +255,6 @@ router.get('/:id/deployments/:deployId/stream', async (req: AuthRequest, res: Re
       error: err instanceof Error ? err.message : String(err),
     });
     sendError(res, 500, 'Ошибка сервера', requestId);
-  }
-});
-
-// Publish a PREVIEW deployment to make it LIVE
-router.post('/:id/deployments/:deployId/publish', async (req: AuthRequest, res: Response) => {
-  const requestId = req.requestId || 'unknown';
-  const { id: projectId, deployId } = req.params;
-  let lock: { release: () => Promise<void> } | null = null;
-
-  try {
-    // Verify ownership
-    const deployment = await prisma.deployment.findFirst({
-      where: { id: deployId, project: { id: projectId, userId: req.userId } },
-    });
-    if (!deployment) {
-      sendError(res, 404, 'Деплой не найден', requestId);
-      return;
-    }
-    if (deployment.status !== 'PREVIEW') {
-      sendError(res, 400, 'Можно опубликовать только превью-деплой', requestId);
-      return;
-    }
-
-    // Acquire project lock
-    const lockResult = await acquireProjectOperationLock(projectId);
-    if (!lockResult.acquired) {
-      sendError(res, 409, 'Другая операция уже выполняется', requestId);
-      return;
-    }
-    lock = lockResult;
-
-    await publishDeploy(deployId);
-
-    res.json({ message: 'Сайт опубликован', status: 'LIVE' });
-  } catch (err) {
-    logger.error('Publish deploy error', { requestId, deployId, error: err instanceof Error ? err.message : String(err) });
-    sendError(res, 500, err instanceof Error ? err.message : 'Ошибка публикации', requestId);
-  } finally {
-    if (lock) await lock.release();
   }
 });
 
@@ -443,7 +424,8 @@ router.post('/:id/rollback', async (req: AuthRequest, res: Response) => {
     }
 
     // Check backup exists on disk
-    const backupDir = path.join(config.backupsDir, project.slug, `v${version}`);
+    const slugBackupRoot = resolveSafeChildDir(config.backupsDir, project.slug);
+    const backupDir = path.join(slugBackupRoot, `v${version}`);
     if (!fs.existsSync(backupDir)) {
       releaseLock();
       sendError(res, 404, 'Бэкап этой версии не найден', requestId);
@@ -459,20 +441,27 @@ router.post('/:id/rollback', async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    const siteDir = path.join(config.sitesDir, project.slug);
+    const siteDir = resolveSafeChildDir(config.sitesDir, project.slug);
+    const stagingDir = path.join(config.sitesDir, `.rollback-${project.slug}-${Date.now()}`);
+    fs.cpSync(backupDir, stagingDir, { recursive: true, dereference: false });
+    if (!fs.existsSync(path.join(stagingDir, 'index.html'))) {
+      fs.rmSync(stagingDir, { recursive: true, force: true });
+      sendError(res, 500, 'В бэкапе отсутствует index.html', requestId);
+      return;
+    }
 
     // Backup current version before rollback
     if (fs.existsSync(siteDir)) {
       const currentBackupDir = path.join(config.backupsDir, project.slug, `v${project.currentVersion}`);
       if (!fs.existsSync(currentBackupDir)) {
         fs.mkdirSync(currentBackupDir, { recursive: true });
-        fs.cpSync(siteDir, currentBackupDir, { recursive: true });
+        fs.cpSync(siteDir, currentBackupDir, { recursive: true, dereference: false });
       }
       fs.rmSync(siteDir, { recursive: true, force: true });
     }
 
-    // Restore backup
-    fs.cpSync(backupDir, siteDir, { recursive: true });
+    fs.renameSync(stagingDir, siteDir);
+    try { setNginxPermissions(siteDir); } catch { /* non-critical */ }
 
     // Mark all deployments as superseded, find the rollback target
     await prisma.deployment.updateMany({

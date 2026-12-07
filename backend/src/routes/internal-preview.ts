@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { insertBeforeHtmlEndTag } from '../utils/html-injection';
 import path from 'path';
 import jwt from 'jsonwebtoken';
 import { Router, Request, Response } from 'express';
@@ -96,11 +97,7 @@ router.get('/internal/preview', async (req: Request, res: Response) => {
 
     let html = fs.readFileSync(filePath, 'utf-8');
     const bridgeScript = `<script src="${config.frontendUrl}/api/vibe-editor-bridge.js"></script>`;
-    if (html.includes('</body>')) {
-      html = html.replace('</body>', `${bridgeScript}\n</body>`);
-    } else {
-      html += bridgeScript;
-    }
+    html = insertBeforeHtmlEndTag(html, 'body', bridgeScript);
 
     const assetBasePath = path.posix.dirname(`/${pagePath}`).replace(/\/$/, '') || '';
     const baseHref = `https://${project.slug}.hostingvibe.ru${assetBasePath}/`;

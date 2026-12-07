@@ -31,12 +31,15 @@ export default function AdminAuditLogPage() {
   }
 
   const actionOptions = [
-    '', 'suspend_project', 'unsuspend_project', 'update_user', 'update_report',
-    'update_subscription', 'create_article', 'update_article', 'delete_article',
+    '', 'suspend_project', 'unsuspend_project', 'delete_project',
+    'update_user', 'delete_user', 'update_report',
+    'update_subscription', 'recheck_domain', 'delete_domain', 'delete_form_submission',
+    'create_article', 'update_article', 'delete_article',
     'publish_article', 'unpublish_article', 'upload_blog_image',
+    'create_backup', 'enable_maintenance', 'disable_maintenance',
   ];
 
-  const targetOptions = ['', 'project', 'user', 'report', 'subscription', 'article'];
+  const targetOptions = ['', 'project', 'user', 'report', 'subscription', 'domain', 'form', 'article', 'backup', 'system'];
 
   return (
     <div>
@@ -85,7 +88,7 @@ export default function AdminAuditLogPage() {
                 <th className="px-4 py-3 text-left font-medium">Админ</th>
                 <th className="px-4 py-3 text-left font-medium">Действие</th>
                 <th className="px-4 py-3 text-center font-medium">Тип</th>
-                <th className="px-4 py-3 text-left font-medium">Target ID</th>
+                <th className="px-4 py-3 text-left font-medium">Target ID / Детали</th>
                 <th className="px-4 py-3 text-right font-medium">Дата</th>
               </tr>
             </thead>
@@ -99,7 +102,10 @@ export default function AdminAuditLogPage() {
                       {log.targetType}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-gray-500 font-mono text-xs">{log.targetId || '---'}</td>
+                  <td className="px-4 py-3 text-gray-500 font-mono text-xs">
+                    <div>{log.targetId || '---'}</div>
+                    {log.details && <div className="text-[11px] text-gray-400 truncate max-w-xs">{JSON.stringify(log.details)}</div>}
+                  </td>
                   <td className="px-4 py-3 text-right text-gray-500">{formatDate(log.createdAt)}</td>
                 </tr>
               ))}

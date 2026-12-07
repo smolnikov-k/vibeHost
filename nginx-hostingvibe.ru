@@ -43,6 +43,18 @@ server {
     gzip_min_length 256;
 
     # API proxy
+    # Centrifugo v6 WebSocket for Ameli Studio
+    location = /connection/websocket {
+        proxy_pass http://127.0.0.1:8005/connection/websocket;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_read_timeout 86400s;
+    }
+
     location /api/ {
         proxy_pass http://127.0.0.1:7001;
         proxy_http_version 1.1;
@@ -136,8 +148,8 @@ server {
         return 301 https://$vibe_canonical_host$request_uri;
     }
 
-    ssl_certificate /etc/ssl/acme/hostingvibe.ru-wildcard/fullchain.pem;
-    ssl_certificate_key /etc/ssl/acme/hostingvibe.ru-wildcard/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/hostingvibe.ru-0001/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/hostingvibe.ru-0001/privkey.pem;
 
     # Extract slug from subdomain
     set $slug "";
@@ -182,10 +194,8 @@ server {
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header X-Content-Type-Options "nosniff" always;
 
-    # Cache static assets — skip auth_request to avoid rate-limit 429s
-    # (HTML pages still go through password check via server-level auth_request)
+    # Cache static assets
     location ~* \.(jpg|jpeg|png|gif|ico|svg|webp|woff|woff2|ttf|eot|css|js|pdf)$ {
-        auth_request off;
         expires 1y;
         add_header Cache-Control "public, immutable";
     }

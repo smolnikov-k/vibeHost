@@ -5,7 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import {
   ArrowLeft, Loader2, ExternalLink, Ban, CheckCircle, Eye, FileText,
-  Paintbrush, QrCode, ChevronDown, ChevronRight,
+  Paintbrush, QrCode, ChevronDown, ChevronRight, Trash2,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import ConfirmDialog from '@/components/ui/ConfirmDialog';
@@ -40,6 +40,7 @@ const tabs = [
   { id: 'overview', label: 'Overview' },
   { id: 'deployments', label: 'Deployments' },
   { id: 'domains', label: 'Domains' },
+  { id: 'forms', label: 'Формы' },
   { id: 'analytics', label: 'Analytics' },
 ];
 
@@ -67,7 +68,13 @@ export default function AdminProjectDetailPage() {
   const [activeTab, setActiveTab] = useState('overview');
   const [confirmSuspend, setConfirmSuspend] = useState(false);
   const [suspending, setSuspending] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [restoreMsg, setRestoreMsg] = useState<string | null>(null);
   const [expandedDeploy, setExpandedDeploy] = useState<string | null>(null);
+  const [formsList, setFormsList] = useState<any[]>([]);
+  const [formsLoaded, setFormsLoaded] = useState(false);
 
   useEffect(() => {
     api.getAdminProjectDetail(projectId)
@@ -75,6 +82,44 @@ export default function AdminProjectDetailPage() {
       .catch(() => router.push('/admin/projects'))
       .finally(() => setLoading(false));
   }, [projectId, router]);
+
+  useEffect(() => {
+    if (activeTab === 'forms' && !formsLoaded) {
+      api.getAdminProjectForms(projectId)
+        .then((res) => setFormsList(res.submissions || []))
+        .catch(() => {})
+        .finally(() => setFormsLoaded(true));
+    }
+  }, [activeTab, formsLoaded, projectId]);
+
+  const handleDeleteProject = async () => {
+    setDeleting(true);
+    try {
+      await api.deleteAdminProject(projectId);
+      router.push('/admin/projects');
+    } catch {
+      setDeleting(false);
+      setConfirmDelete(false);
+    }
+  };
+
+  const handleRestore = async () => {
+    if (!data) return;
+    setRestoring(true);
+    setRestoreMsg(null);
+    try {
+      const res = await api.restoreAdminProject(projectId);
+      setData((prev: any) => ({
+        ...prev,
+        project: { ...prev.project, status: res.status, filesOnDisk: true },
+      }));
+      setRestoreMsg(`Восстановлено из бэкапа v${res.restoredVersion}`);
+    } catch (err) {
+      setRestoreMsg(err instanceof Error ? err.message : 'Ошибка восстановления');
+    } finally {
+      setRestoring(false);
+    }
+  };
 
   const handleSuspend = async () => {
     if (!data) return;
@@ -119,6 +164,16 @@ export default function AdminProjectDetailPage() {
             <span className={`px-2 py-0.5 rounded-full text-xs font-bold ${statusColors[project.status] || 'bg-gray-700 text-gray-400'}`}>
               {project.status}
             </span>
+            {project.filesOnDisk === true && (
+              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-300">
+                Файлы на диске: OK
+              </span>
+            )}
+            {project.filesOnDisk === false && (
+              <span className="px-2 py-0.5 rounded-full text-xs font-semibold bg-red-500/20 text-red-300">
+                Файлы отсутствуют на диске
+              </span>
+            )}
           </h1>
           <div className="flex items-center gap-3 text-sm text-gray-400 mt-1">
             <span>{project.user.email}</span>
@@ -152,8 +207,36 @@ export default function AdminProjectDetailPage() {
               )}
             </button>
           )}
+          <button
+            onClick={() => setConfirmDelete(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium bg-red-600/20 text-red-400 hover:bg-red-600/30 transition-colors"
+          >
+            <Trash2 className="w-4 h-4" /> Удалить
+          </button>
         </div>
       </div>
+
+      {project.filesOnDisk === false && (
+        <div className="mt-4 mb-2 rounded-xl border border-red-500/40 bg-red-950/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="text-sm text-red-200">
+            Файлы сайта отсутствуют в <span className="font-mono">/var/www/vibe-hosting/sites/{project.slug}</span>.
+            {project.latestBackupVersion
+              ? ` На сервере найден бэкап v${project.latestBackupVersion}.`
+              : ' Бэкап на диске не найден - клиент должен загрузить архив повторно.'}
+            {restoreMsg ? ` (${restoreMsg})` : ''}
+          </div>
+          {project.latestBackupVersion && (
+            <button
+              type="button"
+              onClick={handleRestore}
+              disabled={restoring}
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold disabled:opacity-50"
+            >
+              {restoring ? 'Восстанавливаем...' : `Восстановить из бэкапа (v${project.latestBackupVersion})`}
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Tabs */}
       <div className="flex border-b border-gray-700 mb-6 mt-6">
@@ -395,6 +478,33 @@ export default function AdminProjectDetailPage() {
         </div>
       )}
 
+      {/* Tab: Forms */}
+      {activeTab === 'forms' && (
+        <div className="space-y-3">
+          {!formsLoaded ? (
+            <div className="flex justify-center py-10">
+              <Loader2 className="w-5 h-5 text-emerald-400 animate-spin" />
+            </div>
+          ) : formsList.length === 0 ? (
+            <div className="bg-gray-800 rounded-xl border border-gray-700 p-8 text-center text-gray-500">
+              Заявок с форм нет
+            </div>
+          ) : (
+            formsList.map((f) => (
+              <div key={f.id} className="bg-gray-800 rounded-xl border border-gray-700 p-4">
+                <div className="flex items-center justify-between text-xs text-gray-400 mb-2">
+                  <span>{f.formName || 'Форма'} - IP: {f.ip || '---'}</span>
+                  <span>{formatDateTime(f.createdAt)}</span>
+                </div>
+                <pre className="p-3 rounded-lg bg-gray-900 text-xs text-gray-200 overflow-x-auto whitespace-pre-wrap">
+                  {JSON.stringify(f.data, null, 2)}
+                </pre>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
       {/* Tab: Analytics */}
       {activeTab === 'analytics' && (
         <div>
@@ -448,6 +558,17 @@ export default function AdminProjectDetailPage() {
         confirmLabel={project.status === 'SUSPENDED' ? 'Разблокировать' : 'Заблокировать'}
         variant={project.status === 'SUSPENDED' ? 'default' : 'danger'}
         loading={suspending}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmDelete}
+        onConfirm={handleDeleteProject}
+        onCancel={() => setConfirmDelete(false)}
+        title="Удалить проект"
+        message={`Удалить проект "${project.title}" (${project.slug}), все файлы и привязанные домены?`}
+        confirmLabel="Удалить навсегда"
+        variant="danger"
+        loading={deleting}
       />
     </div>
   );

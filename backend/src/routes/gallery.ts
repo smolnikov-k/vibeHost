@@ -1,5 +1,8 @@
 import { Router, Request, Response } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
+import { config } from '../config';
 import { prisma } from '../lib/prisma';
 import { AuthRequest, optionalAuth } from '../middleware/auth';
 import { likeLimiter } from '../middleware/rateLimit';
@@ -60,27 +63,27 @@ router.get('/', optionalAuth, async (req: AuthRequest, res: Response) => {
       : sort === 'views' ? { views: 'desc' as const }
       : { publishedAt: 'desc' as const };
 
-    const [projects, total] = await Promise.all([
-      prisma.project.findMany({
-        where,
-        orderBy,
-        skip: (page - 1) * limit,
-        take: limit,
-        select: {
-          id: true,
-          slug: true,
-          title: true,
-          description: true,
-          tags: true,
-          likes: true,
-          views: true,
-          publishedAt: true,
-          user: { select: { displayName: true } },
-          domains: { where: { verified: true, sslStatus: 'ACTIVE' }, select: { hostname: true }, take: 1 },
-        },
-      }),
-      prisma.project.count({ where }),
-    ]);
+    const allMatching = await prisma.project.findMany({
+      where,
+      orderBy,
+      select: {
+        id: true,
+        slug: true,
+        title: true,
+        description: true,
+        tags: true,
+        likes: true,
+        views: true,
+        publishedAt: true,
+        user: { select: { displayName: true } },
+        domains: { where: { verified: true, sslStatus: 'ACTIVE' }, select: { hostname: true }, take: 1 },
+      },
+    });
+    const existing = allMatching.filter((p) =>
+      fs.existsSync(path.join(config.sitesDir, p.slug, 'index.html'))
+    );
+    const total = existing.length;
+    const projects = existing.slice((page - 1) * limit, page * limit);
 
     // If user is authenticated, check which projects they liked
     let likedIds: Set<string> = new Set();

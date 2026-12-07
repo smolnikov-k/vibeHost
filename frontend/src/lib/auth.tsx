@@ -7,7 +7,7 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, displayName?: string) => Promise<void>;
+  register: (email: string, password: string, displayName?: string, referralCode?: string) => Promise<{ emailSent: boolean }>;
   logout: () => void;
   refresh: () => Promise<void>;
 }
@@ -41,9 +41,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(data.user);
   };
 
-  const register = async (email: string, password: string, displayName?: string) => {
-    const data = await api.register(email, password, displayName);
+  const register = async (email: string, password: string, displayName?: string, referralCode?: string) => {
+    const data = await api.register(email, password, displayName, referralCode);
     setUser(data.user);
+    // Older backends do not report it; treat missing as sent to keep the previous behaviour
+    return { emailSent: data.emailSent !== false };
   };
 
   const logout = async () => {
@@ -56,6 +58,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       {children}
     </AuthContext>
   );
+}
+
+/** Same context, but usable outside AuthProvider (root layout widgets): returns null when unauthenticated or unmounted */
+export function useOptionalAuth() {
+  return useContext(AuthContext);
 }
 
 export function useAuth() {

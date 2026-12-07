@@ -6,11 +6,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Zap, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { animate } from 'animejs';
 import { useAuth } from '@/lib/auth';
+import { YandexAuthButton } from '@/components/auth/YandexAuthButton';
 
 function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const planParam = searchParams.get('plan');
+  const refParam = searchParams.get('ref') || undefined;
   const slugParam = searchParams.get('slug');
   const { register, user } = useAuth();
   const [email, setEmail] = useState('');
@@ -54,7 +56,7 @@ function RegisterForm() {
     }
 
     if (!trimmedEmail || !/[^\s@]+@[^\s@]+\.[^\s@]+/.test(trimmedEmail)) {
-      setError('Укажи корректный email — он нужен для входа и писем о статусе проекта');
+      setError('Укажи корректный email - он нужен для входа и писем о статусе проекта');
       return;
     }
 
@@ -71,7 +73,7 @@ function RegisterForm() {
     setLoading(true);
     registeringRef.current = true;
     try {
-      await register(trimmedEmail, password, trimmedName || undefined);
+      const { emailSent } = await register(trimmedEmail, password, trimmedName || undefined, refParam);
       if (typeof window !== 'undefined' && typeof window.ym === 'function') {
         window.ym(107147478, 'reachGoal', 'registration');
       }
@@ -79,6 +81,7 @@ function RegisterForm() {
       const params = new URLSearchParams();
       if (slugParam) params.set('slug', slugParam);
       if (planParam) params.set('plan', planParam);
+      if (!emailSent) params.set('sent', '0');
       const qs = params.toString();
       router.push(`/verify-email${qs ? `?${qs}` : ''}`);
     } catch (err) {
@@ -109,7 +112,7 @@ function RegisterForm() {
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white text-center mb-2">Регистрация</h1>
           <p className="text-sm text-gray-600 dark:text-gray-300 text-center mb-4">
             {planParam === 'pro'
-              ? 'Создай аккаунт — подключишь PRO после входа.'
+              ? 'Создай аккаунт - подключишь PRO после входа.'
               : 'Без карты. Сразу выдадим 1 сайт, 100 МБ и ссылку для предпросмотра.'}
           </p>
 
@@ -118,6 +121,12 @@ function RegisterForm() {
               <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950 border border-red-100 dark:border-red-900 text-sm text-red-600 dark:text-red-400">{error}</div>
             ) : null}
           </div>
+
+          <YandexAuthButton
+            label="Продолжить с Яндекс ID"
+            next={planParam === 'pro' ? '/billing' : '/projects'}
+            refCode={refParam}
+          />
 
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             <div>
@@ -213,7 +222,7 @@ function RegisterForm() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 rounded-lg bg-emerald-500 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="w-full py-2.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
               Создать аккаунт

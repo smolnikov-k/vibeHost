@@ -12,6 +12,8 @@ import editRoutes from '../routes/edit';
 import projectRoutes from '../routes/projects';
 import qrCodeRoutes from '../routes/qr-codes';
 import telegramRoutes from '../routes/telegram';
+import referralRoutes from '../routes/referral';
+import ameliProjectRouter, { ameliRootRouter } from '../routes/ameli';
 
 type AppInstance = ReturnType<typeof express>;
 
@@ -23,10 +25,13 @@ export function registerProtectedRoutes(app: AppInstance): void {
   app.use('/api/projects', analyticsRoutes);
   app.use('/api/projects', editRoutes);
   app.use('/api/projects', qrCodeRoutes);
+  app.use('/api/projects', ameliProjectRouter);
+  app.use('/api/ameli', authMiddleware, apiLimiter, ameliRootRouter);
 
   app.use('/api/domains', authMiddleware, apiLimiter, domainRoutes);
   app.use('/api/billing', authMiddleware, apiLimiter, billingRoutes);
   app.use('/api/telegram', authMiddleware, apiLimiter, telegramRoutes);
+  app.use('/api/referral', authMiddleware, apiLimiter, referralRoutes);
   app.use('/api/admin', authMiddleware, adminMiddleware, apiLimiter, adminRoutes);
   app.use('/api/admin/backups', authMiddleware, adminMiddleware, apiLimiter, adminBackupRoutes);
   app.use('/api/admin/blog', authMiddleware, adminMiddleware, apiLimiter, adminBlogRoutes);

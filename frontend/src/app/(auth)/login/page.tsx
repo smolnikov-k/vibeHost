@@ -6,12 +6,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Zap, Eye, EyeOff, Loader2 } from 'lucide-react';
 import { animate } from 'animejs';
 import { useAuth } from '@/lib/auth';
+import { YandexAuthButton } from '@/components/auth/YandexAuthButton';
 
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const fromParam = searchParams.get('from') || '/projects';
-  // Prevent open redirect — only allow relative paths
+  // Prevent open redirect - only allow relative paths
   const redirectTo = fromParam.startsWith('/') && !fromParam.startsWith('//') ? fromParam : '/projects';
   const { login, user } = useAuth();
   const [email, setEmail] = useState('');
@@ -26,6 +27,20 @@ function LoginForm() {
   useEffect(() => {
     if (user) router.push(redirectTo);
   }, [user, router, redirectTo]);
+
+  useEffect(() => {
+    const errCode = searchParams.get('error');
+    if (!errCode) return;
+    const errorMap: Record<string, string> = {
+      yandex_cancelled: 'Вход через Яндекс ID отменен',
+      yandex_invalid_state: 'Сессия входа устарела - попробуйте еще раз',
+      yandex_no_email: 'Яндекс ID не передал email - выберите другой способ входа',
+      yandex_not_configured: 'Вход через Яндекс ID временно недоступен',
+      yandex_failed: 'Не удалось войти через Яндекс ID - попробуйте еще раз',
+      banned: 'Аккаунт заблокирован',
+    };
+    setError(errorMap[errCode] || 'Ошибка авторизации');
+  }, [searchParams]);
 
   useEffect(() => {
     if (cardRef.current) {
@@ -92,6 +107,8 @@ function LoginForm() {
             ) : null}
           </div>
 
+          <YandexAuthButton label="Войти с Яндекс ID" next={redirectTo} />
+
           <form onSubmit={handleSubmit} className="space-y-4" noValidate>
             <div>
               <label htmlFor="email" className="block text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">
@@ -155,7 +172,7 @@ function LoginForm() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full py-2.5 rounded-lg bg-emerald-500 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="w-full py-2.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
               Войти

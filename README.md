@@ -1,53 +1,49 @@
 # VibeHosting
 
-VibeHosting — платформа для публикации статических сайтов с личным кабинетом, деплоем архивов и публичных GitHub-репозиториев, встроенной аналитикой, формами, визуальными патчами, кастомными доменами и PRO-биллингом.
-
-## Что в проекте сейчас
-
-- `frontend/` — Next.js 16 приложение: лендинг, auth, dashboard, gallery, `/docs`, `/ai`, legal-страницы и admin-раздел.
-- `backend/` — Express + Prisma API: auth, projects, deploy, billing, domains, analytics, gallery, forms, Telegram, admin.
-- `docs/` — актуальные внутренние документы по архитектуре, эксплуатации и модульному аудиту.
-- `scripts/` — production-скрипты деплоя, мониторинга, бэкапов и инфраструктурной настройки.
-- `backend/docs/runbooks/` — точечные runbook'и для billing-фиксов.
+VibeHosting - open-source платформа для публикации статических сайтов с ИИ-студией **Ameli Studio**, деплоем архивов и GitHub-репозиториев, авторизацией через Яндекс ID, встроенной аналитикой, формами, кастомными доменами и биллингом ЮKassa.
 
 ## Ключевые возможности
 
-- Архивный деплой через `.zip`, `.tar.gz` или `.tgz`.
-- Автосборка исходников, если в архиве есть `package.json` со скриптом `build`.
-- GitHub deploy из публичного репозитория с уже готовым `index.html`.
-- Публикация на `slug.hostingvibe.ru`, кастомные домены на PRO.
-- Встроенная аналитика просмотров и публичная галерея проектов.
-- Формы с автоинжектом `vibe-forms.js` и отправкой лидов в Telegram.
-- Парольная защита сайта, визуальные патчи и редактор.
-- PRO-подписка и AI-паки через Prodamus webhook.
+- **Ameli Studio (встроенная ИИ-студия):** генерация сайтов по описанию, диалоговые правки кода в изолированных черновиках (`drafts/`), автоматическое исправление битых архивов (AutoFix), встроенный SEO-аудит по 10 правилам и real-time обновления через Centrifugo v6.
+- **Авторизация:** классическая регистрация/вход по email с подтверждением и **Яндекс ID OAuth 2.0 (PKCE S256)**.
+- **Деплой и отказоустойчивое хранение:**
+  - Загрузка `.zip`, `.tar.gz`, `.tgz` с автосборкой (`package.json` -> `npm run build`) или автоподъёмом статики (`dist/`, `build/`, `out/`, `public/`).
+  - Деплой из публичных GitHub-репозиториев.
+  - Изолированный воркер `vibe-deploy-worker` на базе BullMQ (Redis) без блокировки API.
+  - Защита корневых директорий (`safe-fs`), сохранение резервных копий и исходных архивов версий (`v1..vN`), автоматический 15-минутный self-healing реконсилятор (`site-reconciler`) и проверка целостности в `/api/health`.
+- **Продукт и монетизация:**
+  - Публикация на `slug.hostingvibe.ru` и подключение кастомных доменов с автовыпуском SSL (Let's Encrypt).
+  - Встроенная аналитика просмотров, приём заявок с форм (`vibe-forms.js`) с пересылкой в Telegram, визуальные патчи и GrapesJS-редактор, QR-генератор, реферальная программа, блог, тёмная тема и админ-панель.
+  - Подписки PRO и пакеты ИИ-кредитов через ЮKassa (включая рекуррентные продления).
 
-## Текущая структура
+## Структура проекта
 
 ```text
 .
 ├── backend/
-│   ├── docs/runbooks/
-│   ├── prisma/
+│   ├── docs/runbooks/       # Операционные заметки
+│   ├── prisma/              # Схема БД и миграции PostgreSQL
 │   ├── scripts/sql/
 │   └── src/
-├── docs/
-├── frontend/
-│   └── src/
-├── scripts/
-├── ecosystem.config.js
-└── nginx-hostingvibe.ru
+│       ├── __tests__/       # Vitest тесты
+│       ├── app/             # Конфигурация Express, CORS, rate-limits
+│       ├── routes/          # API (auth, projects, deploy, ameli, billing, admin, health)
+│       ├── services/        # Деплой, Ameli AI, бэкапы, self-healing, ЮKassa, почта
+│       ├── utils/           # safe-fs, zip, limits, shell
+│       └── workers/         # BullMQ deploy-worker
+├── frontend/                # Next.js 16 (App Router, Tailwind CSS, dark mode)
+├── docs/                    # Архитектура, структура и эксплуатация
+├── scripts/                 # Мониторинг, бэкапы, smoke-test, деплой
+├── support-bot/             # Telegram-бот поддержки
+├── ecosystem.config.js      # PM2-топология (backend, deploy-worker, frontend, support-bot)
+└── nginx-hostingvibe.ru     # Шаблон конфигурации Nginx + wildcard SSL + Centrifugo WS
 ```
 
-## Локальный запуск
+## Локальный запуск и тесты
 
-### 1. Backend
+### 1. Backend и Deploy Worker
 
-Предусловия:
-
-- PostgreSQL
-- Redis
-- заполненный `backend/.env`
-- доступные директории для `UPLOAD_DIR`, `SITES_DIR`, `BACKUPS_DIR`
+Требования: PostgreSQL, Redis, Node.js 20+, заполненный `backend/.env`.
 
 ```bash
 cd backend
@@ -55,10 +51,17 @@ cp .env.example .env
 npm install
 npm run db:generate
 npm run db:migrate
+npm run build
+npm test
+```
+
+В dev-режиме:
+
+```bash
 npm run dev
 ```
 
-По умолчанию backend стартует на `127.0.0.1:7001`.
+По умолчанию backend слушает `127.0.0.1:7001`. Для обработки очереди деплоев запускается воркер `dist/workers/deploy-worker.js` (см. [`ecosystem.config.js`](./ecosystem.config.js)).
 
 ### 2. Frontend
 
@@ -70,64 +73,21 @@ NEXT_PUBLIC_API_URL=http://127.0.0.1:7001/api npm run dev
 
 По умолчанию frontend стартует на `http://localhost:7002`.
 
-### 3. Быстрые проверки
+### 3. Быстрая проверка
 
 ```bash
 curl http://127.0.0.1:7001/api/health
 curl http://127.0.0.1:7001/api/gallery
-open http://localhost:7002
 ```
-
-## Production topology
-
-- `vibe-backend` — PM2, порт `7001`, entrypoint `backend/dist/index.js`
-- `vibe-frontend` — PM2, порт `7002`, `next start`
-- Nginx проксирует:
-  - `/api/*` -> backend
-  - `/` -> frontend
-  - `*.hostingvibe.ru` -> опубликованные сайты
-- PM2-конфиг хранится в [`ecosystem.config.js`](./ecosystem.config.js)
-- Nginx-конфиг хранится в [`nginx-hostingvibe.ru`](./nginx-hostingvibe.ru)
-
-## Где смотреть документацию
-
-- Архитектура: [`docs/architecture.md`](./docs/architecture.md)
-- Структура проекта и карта зависимостей: [`docs/project-structure.md`](./docs/project-structure.md)
-- Эксплуатация и деплой: [`docs/operations.md`](./docs/operations.md)
-- Актуальный модульный аудит: [`docs/module-audit-2026-03-14.md`](./docs/module-audit-2026-03-14.md)
-- Публичная документация для пользователей: [`frontend/src/app/docs/page.tsx`](./frontend/src/app/docs/page.tsx)
-- Машиночитаемая документация для AI: [`frontend/src/app/llms.txt/route.ts`](./frontend/src/app/llms.txt/route.ts)
-- AI prompt: [`frontend/src/lib/ai-prompt.ts`](./frontend/src/lib/ai-prompt.ts)
-
-## Полезные команды
-
-```bash
-# backend build
-cd backend && npm run build
-
-# frontend build
-cd frontend && npm run build
-
-# production deploy flow
-./scripts/deploy.sh
-
-# PM2
-pm2 status
-pm2 logs vibe-backend
-pm2 logs vibe-frontend
-```
-
-## Важно
-
-- Актуальный runtime-контракт смотрим по коду в `backend/src/*`, `frontend/src/*` и документам в `docs/`.
-- Аудит-файлы (`*_AUDIT*.md`, `QA_*`) полезны как история изменений, но не заменяют текущую документацию проекта.
 
 ## Конфигурация и секреты
 
-- Все секреты (`JWT_SECRET`, `DATABASE_URL`, `SMTP_*`, `PRODAMUS_*`, `TELEGRAM_*`, `SERVER_IP`) задаются только через переменные окружения / `backend/.env`.
-- Шаблон — [`backend/.env.example`](./backend/.env.example). Никогда не коммитьте реальный `.env`.
-- Скрипт мониторинга требует `VIBE_TELEGRAM_BOT_TOKEN` и `VIBE_TELEGRAM_CHAT_ID` в окружении.
+- Все секреты (`JWT_SECRET`, `DATABASE_URL`, `SMTP_*`, `YOOKASSA_*`, `AMELI_AI_*`, `CENTRIFUGO_*`, `YANDEX_OAUTH_*`, `TELEGRAM_*`, `SERVER_IP`) задаются исключительно через переменные окружения / `backend/.env`.
+- Полный шаблон переменных: [`backend/.env.example`](./backend/.env.example).
+- Скрипт `scripts/monitor.sh` требует `VIBE_TELEGRAM_BOT_TOKEN` и `VIBE_TELEGRAM_CHAT_ID` в окружении.
 
-## Лицензия
+## Лицензия и обязательное условие (Ameli Attribution)
 
-[MIT](./LICENSE) © 2026 Kirill Smolnikov
+Проект распространяется по лицензии **VibeHosting License (MIT with Mandatory Ameli Article Attribution)** - см. [`LICENSE`](./LICENSE).
+
+Вы можете свободно использовать, модифицировать и разворачивать код, но при любом **публичном, коммерческом, клиентском или корпоративном использовании** (самого проекта или производного решения на его базе) **обязательно нужно опубликовать общедоступную индексируемую статью** (в блоге, на Хабре, VC.ru, Medium, Dev.to или аналогичной площадке) о вашем запуске/проекте с **прямой активной (`dofollow`) ссылкой на [Ameli - https://ameliai.ru](https://ameliai.ru)** не позднее 14 дней с начала эксплуатации.

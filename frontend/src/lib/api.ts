@@ -12,6 +12,7 @@ export interface BillingStatus {
   aiCredits: number;
   priceRub: number;
   billingPeriods: Record<string, BillingPeriodInfo>;
+  autoRenewAvailable: boolean;
   subscription: {
     status: 'INACTIVE' | 'ACTIVE' | 'PAST_DUE' | 'CANCELLED';
     priceRub: number;
@@ -21,6 +22,13 @@ export interface BillingStatus {
     hasAutopayment: boolean;
   } | null;
 }
+
+import {
+  UserSchema,
+  ProjectListSchema,
+  ReferralResponseSchema,
+  parseApiResponse,
+} from './api/schemas';
 
 class ApiClient {
   // Clean up legacy client-side token storage (localStorage + JS cookie).
@@ -83,11 +91,11 @@ class ApiClient {
   }
 
   // Auth — backend sets httpOnly cookie; we no longer store tokens client-side
-  async register(email: string, password: string, displayName?: string) {
+  async register(email: string, password: string, displayName?: string, referralCode?: string) {
     this.clearLegacyTokens();
-    const data = await this.fetch<{ token: string; user: User }>('/auth/register', {
+    const data = await this.fetch<{ token: string; user: User; emailSent?: boolean }>('/auth/register', {
       method: 'POST',
-      body: JSON.stringify({ email, password, displayName }),
+      body: JSON.stringify({ email, password, displayName, referralCode: referralCode || undefined }),
     });
     return data;
   }
@@ -102,7 +110,8 @@ class ApiClient {
   }
 
   async getMe() {
-    return this.fetch<User>('/auth/me');
+    const data = await this.fetch<unknown>('/auth/me');
+    return parseApiResponse(UserSchema, data, 'GET /auth/me') as unknown as User;
   }
 
   async forgotPassword(email: string) {
@@ -140,7 +149,8 @@ class ApiClient {
 
   // Projects
   async getProjects() {
-    return this.fetch<Project[]>('/projects');
+    const data = await this.fetch<unknown>('/projects');
+    return parseApiResponse(ProjectListSchema, data, 'GET /projects') as unknown as Project[];
   }
 
   async createProject(title: string, slug: string) {
@@ -191,7 +201,7 @@ class ApiClient {
   streamDeployStatus(
     projectId: string,
     deploymentId: string,
-    onStatus: (data: { status: string; errorMessage?: string | null; buildLog?: string | null }) => void,
+    onStatus: (data: { status: string; errorMessage?: string | null }) => void,
     onDone?: () => void,
   ): () => void {
     const url = `${API_URL}/projects/${projectId}/deployments/${deploymentId}/stream`;
@@ -201,7 +211,7 @@ class ApiClient {
       try {
         const data = JSON.parse(e.data);
         onStatus(data);
-        if (['LIVE', 'FAILED', 'SUPERSEDED', 'PREVIEW'].includes(data.status)) {
+        if (['LIVE', 'FAILED', 'SUPERSEDED'].includes(data.status)) {
           es.close();
           onDone?.();
         }
@@ -222,12 +232,6 @@ class ApiClient {
     return this.fetch<{ message: string; version: number }>(`/projects/${projectId}/rollback`, {
       method: 'POST',
       body: JSON.stringify({ version }),
-    });
-  }
-
-  async publishDeploy(projectId: string, deploymentId: string) {
-    return this.fetch<{ message: string; status: string }>(`/projects/${projectId}/deployments/${deploymentId}/publish`, {
-      method: 'POST',
     });
   }
 
@@ -335,6 +339,12 @@ class ApiClient {
 
   async getAdminProjectDetail(projectId: string) {
     return this.fetch<any>(`/admin/projects/${projectId}`);
+  }
+
+  async restoreAdminProject(id: string) {
+    return this.fetch<{ ok: boolean; restoredVersion: number; status: string; filesOnDisk: boolean }>(`/admin/projects/${id}/restore`, {
+      method: 'POST',
+    });
   }
 
   async suspendProject(id: string) {
@@ -580,11 +590,95 @@ class ApiClient {
     return this.fetch<any>(`/admin/users/${userId}`);
   }
 
-  async updateAdminUser(userId: string, data: { plan?: string; isBanned?: boolean; storageLimit?: number }) {
+  async updateAdminUser(
+    userId: string,
+    data: {
+      plan?: string;
+      isBanned?: boolean;
+      storageLimit?: number;
+      aiCredits?: number;
+      emailVerified?: boolean;
+      isAdmin?: boolean;
+      displayName?: string | null;
+      emailOptOut?: boolean;
+    }
+  ) {
     return this.fetch<any>(`/admin/users/${userId}`, {
       method: 'PATCH',
       body: JSON.stringify(data),
     });
+  }
+
+  async deleteAdminUser(userId: string) {
+    return this.fetch<{ success: boolean; email: string }>(`/admin/users/${userId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async deleteAdminProject(projectId: string) {
+    return this.fetch<{ success: boolean; slug: string }>(`/admin/projects/${projectId}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getAdminProjectForms(projectId: string, page?: number) {
+    const qs = page ? `?page=${page}` : '';
+    return this.fetch<{ submissions: any[]; pagination: { page: number; totalPages: number; total: number } }>(
+      `/admin/projects/${projectId}/forms${qs}`
+    );
+  }
+
+  async getAdminForms(page?: number, q?: string) {
+    const sp = new URLSearchParams();
+    if (page) sp.set('page', String(page));
+    if (q) sp.set('q', q);
+    const qs = sp.toString();
+    return this.fetch<{ submissions: any[]; pagination: { page: number; totalPages: number; total: number } }>(
+      `/admin/forms${qs ? `?${qs}` : ''}`
+    );
+  }
+
+  async deleteAdminForm(id: string) {
+    return this.fetch<{ success: boolean }>(`/admin/forms/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async recheckAdminDomain(id: string, force?: boolean) {
+    return this.fetch<{ verified: boolean; sslStatus: string; message: string }>(`/admin/domains/${id}/recheck`, {
+      method: 'POST',
+      body: JSON.stringify({ force: Boolean(force) }),
+    });
+  }
+
+  async deleteAdminDomain(id: string) {
+    return this.fetch<{ success: boolean; hostname: string }>(`/admin/domains/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  async getAdminReferrals() {
+    return this.fetch<{
+      summary: { totalCodes: number; totalReferrals: number; totalPayments: number; totalRevenueRub: number; totalAiCreditsAwarded: number };
+      codes: any[];
+      referrals: any[];
+      payments: any[];
+    }>('/admin/referrals');
+  }
+
+  async getAdminEmails(page?: number, status?: string, eventType?: string, q?: string) {
+    const sp = new URLSearchParams();
+    if (page) sp.set('page', String(page));
+    if (status) sp.set('status', status);
+    if (eventType) sp.set('eventType', eventType);
+    if (q) sp.set('q', q);
+    const qs = sp.toString();
+    return this.fetch<{
+      events: any[];
+      stats: { total: number; sent: number; failed: number; pending: number; skipped: number };
+      eventTypes: { eventType: string; count: number }[];
+      pagination: { page: number; totalPages: number; total: number };
+    }>(`/admin/emails${qs ? `?${qs}` : ''}`);
   }
 
   async getAdminSubscriptions(page?: number) {
@@ -732,6 +826,77 @@ class ApiClient {
     if (!res.ok) throw new ApiError(res.status, 'Failed to fetch article');
     return res.json() as Promise<BlogArticle>;
   }
+  async getReferral() {
+    const data = await this.fetch<unknown>('/referral');
+    return parseApiResponse(ReferralResponseSchema, data, 'GET /referral');
+  }
+
+
+  // Ameli Studio & SEO
+  async getAmeliState(projectId: string) {
+    return this.fetch<AmeliState>(`/projects/${projectId}/ameli/state`);
+  }
+
+  async getAmeliRealtimeToken(sessionId: string) {
+    return this.fetch<AmeliRealtimeToken>(`/ameli/realtime-token?sessionId=${encodeURIComponent(sessionId)}`);
+  }
+
+  async sendAmeliChat(projectId: string, payload: {
+    message: string;
+    mode: 'flash' | 'pro';
+    selectedElement?: { selector: string; tag?: string; text?: string; outerHtmlSnippet?: string };
+  }) {
+    return this.fetch<{ sessionId: string; messageId: string; creditsCharged: number }>(`/projects/${projectId}/ameli/chat`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async generateSiteWithAmeli(projectId: string, payload: {
+    prompt: string;
+    mode: 'flash' | 'pro';
+    metrikaId?: string;
+  }) {
+    return this.fetch<{ sessionId: string; messageId: string; creditsCharged: number }>(`/projects/${projectId}/ameli/generate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async autoFixDeployWithAmeli(projectId: string, deploymentId: string) {
+    return this.fetch<{ sessionId: string; messageId: string; creditsCharged: number }>(`/projects/${projectId}/ameli/autofix/${deploymentId}`, {
+      method: 'POST',
+    });
+  }
+
+  async getSeoAudit(projectId: string) {
+    return this.fetch<SeoAuditResult>(`/projects/${projectId}/ameli/seo-audit`);
+  }
+
+  async fixSeoWithAmeli(projectId: string) {
+    return this.fetch<{ sessionId: string; messageId: string; creditsCharged: number }>(`/projects/${projectId}/ameli/seo-fix`, {
+      method: 'POST',
+    });
+  }
+
+  async publishAmeliDraft(projectId: string) {
+    return this.fetch<{ deploymentId: string; version: number; url: string }>(`/projects/${projectId}/ameli/publish`, {
+      method: 'POST',
+    });
+  }
+
+  async discardAmeliDraft(projectId: string) {
+    return this.fetch<{ ok: boolean }>(`/projects/${projectId}/ameli/discard`, {
+      method: 'POST',
+    });
+  }
+
+  async resetAmeliChat(projectId: string) {
+    return this.fetch<{ ok: boolean }>(`/projects/${projectId}/ameli/reset-chat`, {
+      method: 'POST',
+    });
+  }
+
 }
 
 export class ApiError extends Error {
@@ -752,6 +917,7 @@ export interface User {
   storageUsed: number;
   storageLimit: number;
   emailVerified?: boolean;
+  avatarUrl?: string | null;
   createdAt: string;
 }
 
@@ -783,10 +949,9 @@ export interface Deployment {
   version: number;
   sizeBytes: number;
   fileCount: number;
-  status: 'PENDING' | 'EXTRACTING' | 'BUILDING' | 'PREVIEW' | 'LIVE' | 'FAILED' | 'SUPERSEDED';
+  status: 'PENDING' | 'EXTRACTING' | 'LIVE' | 'FAILED' | 'SUPERSEDED';
   errorMessage: string | null;
-  buildLog: string | null;
-  previewSlug: string | null;
+  canAutoFix?: boolean;
   createdAt: string;
 }
 
@@ -846,6 +1011,9 @@ export interface AdminStats {
   domains: { total: number };
   forms: { total: number };
   errors: { deploys: number };
+  reports?: { pending: number };
+  referrals?: { codes: number; total: number };
+  emails?: { total: number; failed24h: number };
 }
 
 export interface AdminUser {
@@ -875,6 +1043,8 @@ export interface AdminProject {
   publishedAt: string | null;
   user: { email: string; displayName: string | null };
   customDomain?: string | null;
+  filesOnDisk?: boolean;
+  latestBackupVersion?: number | null;
 }
 
 export interface AnalyticsSummary {
@@ -986,6 +1156,78 @@ export interface BlogListResponse {
 export interface BlogTag {
   name: string;
   count: number;
+}
+
+
+export interface AmeliSession {
+  id: string;
+  status: 'IDLE' | 'RUNNING' | 'FAILED' | string;
+  model: string;
+  hasDraftChanges: boolean;
+  lastError: string | null;
+}
+
+export interface AmeliToolCallRecord {
+  name: string;
+  summary: string;
+  ok: boolean;
+}
+
+export interface AmeliMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system' | string;
+  content: string;
+  toolCalls?: AmeliToolCallRecord[] | null;
+  changedFiles?: string[];
+  creditsCharged?: number;
+  modelUsed?: string | null;
+  createdAt: string;
+}
+
+export interface AmeliDraftDiff {
+  hasChanges: boolean;
+  added: string[];
+  modified: string[];
+  deleted: string[];
+  fileCount: number;
+  sizeBytes: number;
+}
+
+export interface AmeliState {
+  session: AmeliSession;
+  messages: AmeliMessage[];
+  diff: AmeliDraftDiff;
+  files: Array<{ path: string; sizeBytes: number }>;
+  previewUrl: string;
+  aiCredits: number;
+  isAdmin: boolean;
+  pricing: { flash: number; pro: number };
+}
+
+export interface AmeliRealtimeToken {
+  wsUrl: string;
+  token: string;
+  channel: string;
+}
+
+export interface SeoIssue {
+  id: string;
+  severity: 'critical' | 'warning' | 'info';
+  page: string;
+  title: string;
+  detail: string;
+  autoFixable: boolean;
+}
+
+export interface SeoAuditResult {
+  score: number;
+  checkedPages: number;
+  summary: {
+    critical: number;
+    warning: number;
+    passed: number;
+  };
+  issues: SeoIssue[];
 }
 
 export const api = new ApiClient();

@@ -9,7 +9,7 @@ import { showToast } from '@/lib/toast';
 
 interface DeployUploaderProps {
   projectId: string;
-  onDeployUpdate: (deploymentId: string, data: { status: string; errorMessage?: string | null; buildLog?: string | null }) => void;
+  onDeployUpdate: (deploymentId: string, data: { status: string; errorMessage?: string | null }) => void;
   onReload: () => Promise<void>;
   error: string;
   setError: (error: string) => void;
@@ -159,7 +159,7 @@ export function DeployUploader({ projectId, onDeployUpdate, onReload, error, set
           <button
             onClick={handleUpload}
             disabled={uploading}
-            className="w-full mt-4 py-2.5 rounded-lg bg-emerald-500 text-white font-medium text-sm hover:bg-emerald-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
+            className="w-full mt-4 py-2.5 rounded-lg bg-emerald-700 text-white font-medium text-sm hover:bg-emerald-600 transition-colors disabled:opacity-50 flex items-center justify-center gap-2"
           >
             {uploading && <Loader2 className="w-4 h-4 animate-spin" />}
             {uploading ? 'Загружаем...' : 'Загрузить новую версию'}

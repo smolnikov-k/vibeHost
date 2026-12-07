@@ -207,7 +207,7 @@ export function OnboardingModal({ show, slug, plan, userId }: { show: boolean; s
                 </button>
                 <button
                   onClick={next}
-                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-500 text-white font-medium text-sm hover:bg-emerald-600 transition-colors shadow-sm"
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-700 text-white font-medium text-sm hover:bg-emerald-600 transition-colors shadow-sm"
                 >
                   {isLast ? (
                     <>

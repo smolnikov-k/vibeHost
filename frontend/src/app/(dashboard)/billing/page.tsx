@@ -2,11 +2,12 @@
 
 import { useEffect, useState } from 'react';
 import { useAuth } from '@/lib/auth';
+import { showToast } from '@/lib/toast';
 import { api, BillingStatus, BillingPeriodInfo, ApiError } from '@/lib/api';
 import { Check, Sparkles, AlertCircle, Loader2 } from 'lucide-react';
 
 function formatDate(iso: string | null): string {
-  if (!iso) return '\u2014';
+  if (!iso) return '-';
   return new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 }
 
@@ -34,12 +35,19 @@ export default function BillingPage() {
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cancelConfirm, setCancelConfirm] = useState(false);
-  const [autoRenew, setAutoRenew] = useState(true);
-  const [selectedPeriod, setSelectedPeriod] = useState<Period>(1);
+  const [autoRenew, setAutoRenew] = useState(false);
+  const [selectedPeriod, setSelectedPeriod] = useState<Period>(12);
 
   useEffect(() => {
+    const rawPeriod = Number(new URLSearchParams(window.location.search).get('period'));
+    if (PERIODS.includes(rawPeriod as Period)) {
+      setSelectedPeriod(rawPeriod as Period);
+    }
     api.getBillingStatus()
-      .then(setBilling)
+      .then((data) => {
+        setBilling(data);
+        setAutoRenew(data.autoRenewAvailable);
+      })
       .catch(() => setError('Не удалось загрузить данные подписки'))
       .finally(() => setLoading(false));
   }, []);
@@ -47,11 +55,23 @@ export default function BillingPage() {
   const periods = billing?.billingPeriods ?? DEFAULT_PERIODS;
   const currentPeriodInfo = periods[String(selectedPeriod)];
 
+
+  const handleBuyAiPack = async (pack: '10' | '50') => {
+    setActionLoading(`ai-${pack}`);
+    try {
+      const { paymentUrl } = await api.createAiPack(pack);
+      window.location.href = paymentUrl;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Не удалось создать платёж', 'error');
+      setActionLoading(null);
+    }
+  };
+
   const handleUpgrade = async () => {
     setActionLoading('upgrade');
     setError(null);
     try {
-      const { paymentUrl } = await api.createPayment(autoRenew && selectedPeriod === 1, selectedPeriod);
+      const { paymentUrl } = await api.createPayment(autoRenew && billing?.autoRenewAvailable === true, selectedPeriod);
       if (typeof window.ym === 'function') {
         window.ym(107147478, 'reachGoal', 'buy_pro_click');
       }
@@ -171,7 +191,7 @@ export default function BillingPage() {
             {selectedPeriod > 1 && currentPeriodInfo && !isPro && (
               <div className="mt-1 flex items-center gap-2">
                 <span className="text-sm text-gray-500 dark:text-gray-400 line-through">386 {'\u20BD'}/мес</span>
-                <span className="text-xs font-semibold text-white bg-emerald-500 px-1.5 py-0.5 rounded">
+                <span className="text-xs font-semibold text-white bg-emerald-700 px-1.5 py-0.5 rounded">
                   -{currentPeriodInfo.discount}%
                 </span>
               </div>
@@ -179,22 +199,25 @@ export default function BillingPage() {
             {selectedPeriod > 1 && currentPeriodInfo && !isPro && (
               <p className="text-xs text-gray-400 mt-1">
                 Итого за {selectedPeriod} мес: <span className="font-mono">{currentPeriodInfo.total}</span> {'\u20BD'}
+                {' '}(экономия <span className="font-mono text-emerald-600 dark:text-emerald-400 font-medium">{386 * selectedPeriod - currentPeriodInfo.total} {'\u20BD'}</span>)
               </p>
             )}
           </div>
 
           <ul className="space-y-2 text-sm text-gray-600 dark:text-gray-400 mb-6">
-            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> 3 сайта</li>
-            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> 500 МБ хранилище</li>
-            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Безлимит трафик</li>
-            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Кастомные домены</li>
-            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500" /> Аналитика</li>
+            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0" /> До 3 сайтов</li>
+            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0" /> 500 МБ хранилище</li>
+            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0" /> 30 деплоев в час (вместо 5 на FREE)</li>
+            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0" /> Свой домен (.ru/.com) + авто-SSL</li>
+            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0" /> Встроенная аналитика просмотров</li>
+            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0" /> Откат версий (до 15)</li>
+            <li className="flex items-center gap-2"><Check className="w-4 h-4 text-emerald-500 shrink-0" /> +30 ИИ-кредитов Ameli</li>
           </ul>
 
           {/* Чекбокс автопродления + кнопка */}
           {!isPro && (
             <div className="space-y-3">
-              {selectedPeriod === 1 && (
+              {billing?.autoRenewAvailable && (
                 <label className="flex items-start gap-2 cursor-pointer select-none">
                   <input
                     type="checkbox"
@@ -205,7 +228,7 @@ export default function BillingPage() {
                   <span className="text-sm text-gray-700 dark:text-gray-300">
                     Включить автопродление
                     <span className="block text-xs text-gray-400 mt-0.5">
-                      {currentPeriodInfo?.pricePerMonth ?? 386} {'\u20BD'}/мес будет списываться автоматически. Отменить можно в любой момент.
+                      {currentPeriodInfo?.total ?? 386} {'\u20BD'} каждые {selectedPeriod} мес будет списываться автоматически. Отменить можно в любой момент.
                     </span>
                   </span>
                 </label>
@@ -213,7 +236,7 @@ export default function BillingPage() {
               <button
                 disabled={actionLoading === 'upgrade' || loading}
                 onClick={handleUpgrade}
-                className="w-full py-2.5 rounded-lg bg-emerald-500 text-white font-semibold hover:bg-emerald-600 transition-colors shadow-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="w-full py-2.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-600 transition-colors shadow-sm disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {actionLoading === 'upgrade' ? (
                   <><Loader2 className="w-4 h-4 animate-spin" /> Переходим...</>
@@ -280,6 +303,56 @@ export default function BillingPage() {
               </button>
             </div>
           )}
+        </div>
+      </div>
+
+      {/* ИИ-кредиты Ameli */}
+      <div className="mt-6 bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+          <div>
+            <h2 className="text-lg font-bold text-gray-900 dark:text-white flex items-center gap-2">
+              <Sparkles className="w-5 h-5 text-emerald-500" />
+              ИИ-кредиты Ameli
+            </h2>
+            <p className="text-sm text-gray-500 dark:text-gray-400">
+              1 кредит - быстрая правка, SEO или починка архива; 3 кредита - создание сайта с нуля.
+            </p>
+          </div>
+          <div className="text-sm font-semibold text-emerald-600 dark:text-emerald-400">
+            Ваш баланс: {billing?.aiCredits ?? 0} кр.
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="p-4 rounded-xl border border-gray-200 dark:border-gray-700 flex items-center justify-between gap-4">
+            <div>
+              <p className="font-semibold text-gray-900 dark:text-white">10 кредитов</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">99 ₽ (разовая покупка)</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleBuyAiPack('10')}
+              disabled={actionLoading !== null}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {actionLoading === 'ai-10' ? 'Переход...' : 'Купить'}
+            </button>
+          </div>
+
+          <div className="p-4 rounded-xl border border-emerald-300 dark:border-emerald-700 bg-emerald-50/40 dark:bg-emerald-950/20 flex items-center justify-between gap-4">
+            <div>
+              <p className="font-semibold text-gray-900 dark:text-white">50 кредитов</p>
+              <p className="text-xs text-gray-500 dark:text-gray-400">399 ₽ (выгоднее на 20%)</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleBuyAiPack('50')}
+              disabled={actionLoading !== null}
+              className="px-4 py-2 rounded-lg bg-emerald-600 text-white text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {actionLoading === 'ai-50' ? 'Переход...' : 'Купить'}
+            </button>
+          </div>
         </div>
       </div>
 

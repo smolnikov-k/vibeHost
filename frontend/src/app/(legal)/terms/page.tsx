@@ -4,7 +4,7 @@ export default function TermsPage() {
   return (
     <article className="prose prose-sm prose-gray dark:prose-invert max-w-none">
       <h1 className="dark:text-white">Пользовательское соглашение</h1>
-      <p className="text-gray-500 dark:text-gray-400 text-sm">Дата вступления в силу: 1 марта 2026 г.</p>
+      <p className="text-gray-500 dark:text-gray-400 text-sm">Дата вступления в силу: 10 мая 2026 г.</p>
 
       <h2>1. Общие положения</h2>
       <p>
@@ -45,7 +45,7 @@ export default function TermsPage() {
       <h2>5. Тарифы и оплата</h2>
       <p>
         Сервис предоставляет бесплатный и платный (PRO) тарифы. Стоимость PRO тарифа составляет 386 ₽/мес.
-        Оплата производится через Prodamus. Подписка продлевается автоматически.
+        Оплата производится через платёжный сервис. Подписка продлевается автоматически.
       </p>
 
       <h2>6. Ограничение ответственности</h2>
@@ -66,8 +66,14 @@ export default function TermsPage() {
         Продолжение использования Сервиса после изменений означает согласие с новыми условиями.
       </p>
 
-      <h2>9. Контакты</h2>
-      <p>По вопросам: admin@hostingvibe.ru</p>
+      <h2>9. Реквизиты Исполнителя</h2>
+      <p>
+        ИП Смольников Кирилл Георгиевич<br />
+        ИНН: 027320091965<br />
+        ОГРНИП: 326028000236457<br />
+        Email: admin@hostingvibe.ru<br />
+        Сайт: hostingvibe.ru
+      </p>
     </article>
   );
 }

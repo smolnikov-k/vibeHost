@@ -38,12 +38,12 @@ export function Footer() {
 
           {/* Use Cases */}
           <nav>
-            <p className="text-xs font-semibold text-gray-900 dark:text-white uppercase tracking-wider mb-3">Подходит для</p>
+            <p className="text-xs font-semibold text-gray-900 dark:text-white uppercase tracking-wider mb-3">Решения</p>
             <ul className="space-y-2 text-sm text-gray-500 dark:text-gray-400">
-              <li><a href="#use-cases" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Лендинги и сайты</a></li>
-              <li><a href="#use-cases" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Портфолио</a></li>
-              <li><a href="#use-cases" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Веб-приложения</a></li>
-              <li><a href="#use-cases" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Резюме и CV</a></li>
+              <li><Link href="/html-hosting" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Хостинг HTML-сайтов</Link></li>
+              <li><Link href="/zip-deploy" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Деплой из ZIP-архива</Link></li>
+              <li><Link href="/netlify-vercel-alternative" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Альтернатива Netlify/Vercel</Link></li>
+              <li><Link href="/custom-domain" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Свой домен и SSL</Link></li>
               <li><a href="#use-cases" className="hover:text-emerald-600 dark:hover:text-emerald-400 transition-colors">Проекты из AI</a></li>
             </ul>
           </nav>

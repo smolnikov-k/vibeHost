@@ -10,7 +10,6 @@ const statusColors: Record<string, string> = {
   PENDING: 'bg-amber-500/20 text-amber-400',
   EXTRACTING: 'bg-blue-500/20 text-blue-400',
   BUILDING: 'bg-blue-500/20 text-blue-400',
-  PREVIEW: 'bg-purple-500/20 text-purple-400',
   SUPERSEDED: 'bg-gray-700 text-gray-400',
 };
 
@@ -59,7 +58,6 @@ export default function AdminDeploymentsPage() {
           { value: 'FAILED', label: 'ERROR' },
           { value: 'PENDING', label: 'PENDING' },
           { value: 'BUILDING', label: 'BUILDING' },
-          { value: 'PREVIEW', label: 'PREVIEW' },
         ].map((f) => (
           <button
             key={f.value}

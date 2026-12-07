@@ -44,7 +44,7 @@ export function HowItWorks() {
               className="relative bg-white dark:bg-gray-900 rounded-2xl p-8 border border-gray-100 dark:border-gray-700 shadow-sm dark:shadow-gray-900/20 hover:shadow-md hover:scale-[1.02] transition-all duration-200 group"
             >
               {/* Step number */}
-              <div className="absolute -top-3 -left-3 w-8 h-8 rounded-full bg-emerald-500 text-white text-sm font-bold flex items-center justify-center shadow-md">
+              <div className="absolute -top-3 -left-3 w-8 h-8 rounded-full bg-emerald-700 text-white text-sm font-bold flex items-center justify-center shadow-md">
                 {i + 1}
               </div>
 
@@ -62,6 +62,24 @@ export function HowItWorks() {
             </div>
           ))}
         </div>
+
+        <aside aria-labelledby="capyagent-title" className="mt-10 flex flex-col gap-5 rounded-2xl border border-emerald-200 bg-white p-6 shadow-sm sm:flex-row sm:items-center dark:border-emerald-900 dark:bg-gray-900">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-xl bg-amber-50">
+            <img src="/capyagent-symbol.svg" width="44" height="32" alt="" />
+          </div>
+          <div className="flex-1">
+            <h3 id="capyagent-title" className="text-xl font-bold text-gray-900 dark:text-white">
+              Проверьте код сайта с КапиАгентом
+            </h3>
+            <p className="mt-2 text-gray-600 dark:text-gray-300">
+              Не работает кнопка или съехала вёрстка? Покажите агенту фрагмент кода. Он поможет найти причину и предложит правку.
+            </p>
+          </div>
+          <a href="https://ameliai.ru/?utm_source=vibehosting"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center self-start rounded-lg bg-emerald-700 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-emerald-800 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-emerald-600 sm:self-center">
+            Открыть КапиАгент
+          </a>
+        </aside>
       </div>
     </section>
   );

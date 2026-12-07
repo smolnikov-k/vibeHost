@@ -14,12 +14,15 @@ function VerifyEmailForm() {
   const tokenParam = searchParams.get('token');
   const slugParam = searchParams.get('slug');
   const planParam = searchParams.get('plan');
+  const sentParam = searchParams.get('sent');
   const { user, refresh } = useAuth();
 
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [verified, setVerified] = useState(false);
+  // sent=0 means registration succeeded but the email could not be delivered to SMTP
+  const [codeSent, setCodeSent] = useState(sentParam !== '0');
   const [resendCooldown, setResendCooldown] = useState(0);
   const [resending, setResending] = useState(false);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -43,8 +46,12 @@ function VerifyEmailForm() {
     if (tokenParam || !user || user.emailVerified || hasSentRef.current) return;
     hasSentRef.current = true;
     api.resendVerification()
-      .then(() => setResendCooldown(60))
-      .catch(() => { /* first send may fail for rate limit — user can click resend */ });
+      .then(() => { setCodeSent(true); setResendCooldown(60); })
+      .catch((err) => {
+        // Rate limit or SMTP failure: say so instead of claiming the code went out
+        setCodeSent(false);
+        setError(err instanceof Error ? err.message : 'Не удалось отправить код');
+      });
   }, [tokenParam, user]);
 
   // Countdown timer for resend
@@ -115,8 +122,10 @@ function VerifyEmailForm() {
     setError('');
     try {
       await api.resendVerification();
+      setCodeSent(true);
       setResendCooldown(60);
     } catch (err) {
+      setCodeSent(false);
       setError(err instanceof Error ? err.message : 'Не удалось отправить код');
     } finally {
       setResending(false);
@@ -166,11 +175,21 @@ function VerifyEmailForm() {
 
           <h1 className="text-2xl font-bold text-gray-900 dark:text-white text-center mb-2">Подтвердите email</h1>
           <p className="text-sm text-gray-600 dark:text-gray-300 text-center mb-6">
-            Мы отправили 6-значный код на{' '}
+            {codeSent ? 'Мы отправили 6-значный код на' : 'Не удалось отправить код на'}{' '}
             {user?.email ? (
               <span className="font-medium text-gray-900 dark:text-white">{user.email}</span>
             ) : (
               'вашу почту'
+            )}
+            {!codeSent && (
+              <>
+                {' '}
+                — нажмите «Отправить код повторно» ниже или{' '}
+                <a href="https://t.me/suuportvibebot" target="_blank" rel="noopener noreferrer" className="text-emerald-600 dark:text-emerald-400 hover:underline">
+                  напишите в поддержку
+                </a>
+                .
+              </>
             )}
           </p>
 
@@ -203,7 +222,7 @@ function VerifyEmailForm() {
             <button
               type="submit"
               disabled={loading || code.length !== 6}
-              className="w-full py-2.5 rounded-lg bg-emerald-500 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="w-full py-2.5 rounded-lg bg-emerald-700 text-white font-semibold hover:bg-emerald-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : null}
               Подтвердить

@@ -1,88 +1,79 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import express from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import request from 'supertest';
-import { readFileSync } from 'fs';
-import path from 'path';
+import { Prisma } from '@prisma/client';
 
-// vi.hoisted runs before vi.mock hoisting — safe to reference in mock factories
-const { mockPrisma } = vi.hoisted(() => {
-  const mockPrisma = {
+const { mockPrisma } = vi.hoisted(() => ({
+  mockPrisma: {
     paymentEvent: {
       create: vi.fn(),
       findUnique: vi.fn(),
       update: vi.fn(),
+      upsert: vi.fn(),
     },
     subscription: {
       findUnique: vi.fn(),
-      findFirst: vi.fn(),
       findMany: vi.fn(),
       update: vi.fn(),
+      updateMany: vi.fn(),
+      upsert: vi.fn(),
     },
     user: {
       findUnique: vi.fn(),
       update: vi.fn(),
     },
     $transaction: vi.fn(),
-  };
-  return { mockPrisma };
-});
+  },
+}));
 
 vi.mock('../lib/prisma', () => ({ prisma: mockPrisma }));
-
 vi.mock('../config', () => ({
   config: {
-    prodamus: {
-      secretKey: 'test-secret-key',
-      payformUrl: 'https://test.payform.ru',
-      systemCode: 'test',
-      subscriptionId: '',
-      demoMode: false,
+    yookassa: {
+      shopId: 'shop-test',
+      secretKey: 'secret-test',
+      apiUrl: 'https://api.example.test',
+      vatCode: 1,
+      taxSystemCode: 2,
+      allowTest: false,
+      recurringEnabled: true,
     },
     frontendUrl: 'https://test.example.com',
     pro: { maxTotalStorage: 1073741824 },
     free: { maxTotalStorage: 52428800 },
   },
 }));
-
+vi.mock('../services/yookassa', () => ({
+  createYooKassaPayment: vi.fn(),
+  getYooKassaPayment: vi.fn(),
+  yooKassaConfigured: vi.fn(() => true),
+}));
 vi.mock('../services/email.service', () => ({
   sendProUpgradeEmail: vi.fn().mockResolvedValue(undefined),
   sendSubscriptionCancelledEmail: vi.fn().mockResolvedValue(undefined),
+  sendSubscriptionRenewedEmail: vi.fn().mockResolvedValue(undefined),
+  sendSubscriptionAutoRenewReminderEmail: vi.fn().mockResolvedValue(undefined),
 }));
-
 vi.mock('../services/email-events.service', () => ({
   sendEmailOnce: vi.fn().mockResolvedValue({ sent: false }),
 }));
-
+vi.mock('../services/referral', () => ({
+  processProSubscriptionReferralReward: vi.fn().mockResolvedValue(undefined),
+  processAiPackReferralReward: vi.fn().mockResolvedValue(undefined),
+}));
 vi.mock('../services/logger', () => ({
-  default: {
-    info: vi.fn(),
-    warn: vi.fn(),
-    error: vi.fn(),
-  },
+  default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
-// Must import AFTER mocks
-import { createSignature } from '../utils/prodamus-hmac';
-import { webhookRouter } from '../routes/billing';
+import billingRouter, { webhookRouter, processSucceededPayment, processCanceledPayment } from '../routes/billing';
+import { createYooKassaPayment, getYooKassaPayment, type YooKassaPayment } from '../services/yookassa';
+import { BILLING_PERIODS, VALID_PERIODS, type BillingPeriod } from '../services/billing/period';
+import { processDueRenewals } from '../services/yookassa-renewals';
+import { config } from '../config';
 
-// Build a minimal Express app with the webhook router
-function createTestApp() {
-  const app = express();
-  app.use(express.json());
-  app.use(express.urlencoded({ extended: true }));
-  app.use('/api/billing/webhook', webhookRouter);
-  return app;
-}
-
-// Helper: build a signed webhook body
-function signedBody(body: Record<string, unknown>, secretKey = 'test-secret-key') {
-  const sign = createSignature(body as Record<string, unknown>, secretKey);
-  return { ...body, sign };
-}
-
-const SUB_ID = 'cltest_sub_001';
 const USER_ID = 'cltest_user_001';
-const PAYMENT_ID = 'pay_test_001';
+const SUB_ID = 'cltest_sub_001';
+const PAYMENT_ID = '2f8f5f50-0000-5000-8000-000000000001';
 
 function makeSub(overrides: Record<string, unknown> = {}) {
   return {
@@ -90,11 +81,18 @@ function makeSub(overrides: Record<string, unknown> = {}) {
     userId: USER_ID,
     status: 'INACTIVE',
     priceRub: 386,
+    billingPeriod: 1,
     currentPeriodStart: null,
     currentPeriodEnd: null,
     cancelledAt: null,
-    prodamusOrderId: null,
-    prodamusSubscriptionId: null,
+    autoRenew: false,
+    renewalConsentAt: null,
+    renewalAttempts: 0,
+    nextRenewalAttemptAt: null,
+    renewalIdempotencyKey: null,
+    renewalPaymentId: null,
+    lastRenewalError: null,
+    yookassaPaymentMethodId: null,
     user: {
       id: USER_ID,
       email: 'test@example.com',
@@ -105,353 +103,227 @@ function makeSub(overrides: Record<string, unknown> = {}) {
   };
 }
 
-describe('Billing Webhook', () => {
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  let app: any;
+function makePayment(overrides: Partial<YooKassaPayment> = {}): YooKassaPayment {
+  return {
+    id: PAYMENT_ID,
+    status: 'succeeded',
+    paid: true,
+    test: false,
+    amount: { value: '386.00', currency: 'RUB' },
+    metadata: { orderId: SUB_ID, userId: USER_ID, kind: 'subscription', period: '1' },
+    payment_method: { id: 'pm_test', saved: false },
+    ...overrides,
+  } as YooKassaPayment;
+}
 
-  beforeEach(() => {
-    vi.clearAllMocks();
-    // Default: claimPaymentEvent succeeds (create does not throw)
-    mockPrisma.paymentEvent.create.mockResolvedValue({ id: 'evt1' });
-    mockPrisma.paymentEvent.update.mockResolvedValue({});
-    mockPrisma.$transaction.mockResolvedValue([{}, {}]);
-    app = createTestApp();
+function createTestApp(): any {
+  const app = express();
+  app.use(express.json());
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    (req as Request & { userId: string }).userId = USER_ID;
+    next();
+  });
+  app.use('/api/billing/webhook', webhookRouter);
+  app.use('/api/billing', billingRouter);
+  return app;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  Object.assign(config.yookassa, { recurringEnabled: true });
+  mockPrisma.$transaction.mockImplementation(async (input) => {
+    if (Array.isArray(input)) return Promise.all(input);
+    return input(mockPrisma);
+  });
+  mockPrisma.paymentEvent.create.mockResolvedValue({ id: 'evt1' });
+  mockPrisma.paymentEvent.update.mockResolvedValue({});
+  mockPrisma.paymentEvent.upsert.mockResolvedValue({});
+  mockPrisma.subscription.update.mockImplementation(async ({ data }) => ({ ...makeSub(), ...data }));
+  mockPrisma.subscription.updateMany.mockResolvedValue({ count: 1 });
+  mockPrisma.subscription.upsert.mockResolvedValue(makeSub());
+  mockPrisma.subscription.findUnique.mockResolvedValue(makeSub());
+  mockPrisma.subscription.findMany.mockResolvedValue([]);
+  mockPrisma.user.findUnique.mockResolvedValue(makeSub().user);
+  mockPrisma.user.update.mockResolvedValue({});
+  vi.mocked(createYooKassaPayment).mockResolvedValue(makePayment({
+    status: 'pending',
+    paid: false,
+    confirmation: { type: 'redirect', confirmation_url: 'https://pay.example.test/order' },
+  }));
+  vi.mocked(getYooKassaPayment).mockResolvedValue(makePayment());
+});
+
+describe('YooKassa checkout', () => {
+  it.each(VALID_PERIODS)('creates PRO payment for %s months with the exact total', async (period) => {
+    const res = await request(createTestApp()).post('/api/billing/create-payment').send({ period, autoRenew: false });
+    expect(res.status).toBe(200);
+    expect(res.body.paymentUrl).toBe('https://pay.example.test/order');
+    expect(createYooKassaPayment).toHaveBeenCalledWith(expect.objectContaining({
+      amountRub: BILLING_PERIODS[period].total,
+      savePaymentMethod: false,
+      metadata: expect.objectContaining({ orderId: SUB_ID, userId: USER_ID, kind: 'subscription', period }),
+    }));
   });
 
-  // ─── 1. Missing signature → 403 ────────────────────────────────────
-  describe('Missing signature', () => {
-    it('should return 403 when no Sign header and no body.sign', async () => {
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send({ order_id: SUB_ID, payment_status: 'success' });
-
-      expect(res.status).toBe(403);
-      expect(res.body.error).toBe('Missing signature');
-    });
+  it('saves the payment method when auto-renew is explicitly enabled', async () => {
+    const res = await request(createTestApp()).post('/api/billing/create-payment').send({ period: 3, autoRenew: true });
+    expect(res.status).toBe(200);
+    expect(createYooKassaPayment).toHaveBeenCalledWith(expect.objectContaining({
+      amountRub: BILLING_PERIODS[3].total,
+      savePaymentMethod: true,
+    }));
+    expect(mockPrisma.subscription.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ renewalConsentAt: expect.any(Date) }),
+    }));
   });
 
-  // ─── 2. Invalid signature → 403 ────────────────────────────────────
-  describe('Invalid signature', () => {
-    it('should return 403 when signature does not match', async () => {
-      const body = {
-        order_id: SUB_ID,
-        payment_status: 'success',
-        payment_id: PAYMENT_ID,
-        sum: '386.00',
-        sign: 'deadbeef'.repeat(8), // 64 hex chars, wrong signature
-      };
+  it.each([10, 50] as const)('creates AI pack payment for %s credits', async (pack) => {
+    const res = await request(createTestApp()).post('/api/billing/create-ai-pack').send({ pack: String(pack) });
+    expect(res.status).toBe(200);
+    expect(createYooKassaPayment).toHaveBeenCalledWith(expect.objectContaining({
+      amountRub: pack === 10 ? 99 : 399,
+      metadata: expect.objectContaining({ kind: 'ai_pack', pack, userId: USER_ID }),
+    }));
+  });
+});
 
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(403);
-      expect(res.body.error).toBe('Invalid signature');
-    });
+describe('YooKassa fulfillment', () => {
+  it.each(VALID_PERIODS)('activates PRO for %s months exactly once', async (period) => {
+    await processSucceededPayment(makePayment({
+      amount: { value: BILLING_PERIODS[period].total.toFixed(2), currency: 'RUB' },
+      metadata: { orderId: SUB_ID, userId: USER_ID, kind: 'subscription', period: String(period) },
+    }));
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.subscription.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'ACTIVE', billingPeriod: period }),
+    }));
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ plan: 'PRO' }),
+    }));
+    expect(mockPrisma.paymentEvent.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ status: 'PROCESSED' }),
+    }));
   });
 
-  // ─── 3. Success payment → activate PRO ─────────────────────────────
-  describe('Success payment', () => {
-    it('should activate PRO subscription and upgrade user', async () => {
-      const sub = makeSub();
-      mockPrisma.subscription.findUnique.mockResolvedValue(sub);
-
-      const body = signedBody({
-        order_id: SUB_ID,
-        payment_status: 'success',
-        payment_id: PAYMENT_ID,
-        sum: '386.00',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-
-      // Verify $transaction was called to update subscription + user
-      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
-      const txArgs = mockPrisma.$transaction.mock.calls[0][0];
-      expect(txArgs).toHaveLength(2);
-
-      // Verify PaymentEvent was claimed
-      expect(mockPrisma.paymentEvent.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            provider: 'prodamus',
-            providerEventId: PAYMENT_ID,
-            status: 'PROCESSING',
-          }),
-        }),
-      );
-
-      // Verify PaymentEvent was marked as processed
-      expect(mockPrisma.paymentEvent.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            status: 'PROCESSED',
-          }),
-        }),
-      );
-    });
-
-    it('should reset cancelledAt to null on reactivation', async () => {
-      const sub = makeSub({
-        status: 'CANCELLED',
-        cancelledAt: new Date('2026-02-01'),
-      });
-      mockPrisma.subscription.findUnique.mockResolvedValue(sub);
-
-      const body = signedBody({
-        order_id: SUB_ID,
-        payment_status: 'success',
-        payment_id: 'pay_reactivate_001',
-        sum: '386.00',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
-    });
+  it('stores a saved method only after user consent and successful payment', async () => {
+    mockPrisma.subscription.findUnique.mockResolvedValue(makeSub({ renewalConsentAt: new Date() }));
+    await processSucceededPayment(makePayment({ payment_method: { id: 'pm_saved', saved: true } }));
+    expect(mockPrisma.subscription.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ autoRenew: true, yookassaPaymentMethodId: 'pm_saved' }),
+    }));
   });
 
-  // ─── 4. Refund → downgrade ─────────────────────────────────────────
-  describe('Refund', () => {
-    it('should downgrade ACTIVE subscription on refund', async () => {
-      const sub = makeSub({ status: 'ACTIVE' });
-      mockPrisma.subscription.findUnique.mockResolvedValue(sub);
-
-      const body = signedBody({
-        order_id: SUB_ID,
-        payment_status: 'refund',
-        payment_id: 'pay_refund_001',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
-    });
-
-    it('should downgrade CANCELLED subscription on refund', async () => {
-      const sub = makeSub({ status: 'CANCELLED' });
-      mockPrisma.subscription.findUnique.mockResolvedValue(sub);
-
-      const body = signedBody({
-        order_id: SUB_ID,
-        payment_status: 'refund',
-        payment_id: 'pay_refund_002',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
-    });
-
-    it('should skip refund for AI pack (no auto-reversal)', async () => {
-      const body = signedBody({
-        order_id: 'aipack_user1_10_1234567890',
-        payment_status: 'refund',
-        payment_id: 'pay_refund_aipack',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      // No $transaction for AI pack refunds
-      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-      // But PaymentEvent should be marked processed
-      expect(mockPrisma.paymentEvent.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            status: 'PROCESSED',
-            lastError: 'refund_aipack_no_reversal',
-          }),
-        }),
-      );
-    });
+  it.each([10, 50] as const)('adds %s AI credits', async (pack) => {
+    await processSucceededPayment(makePayment({
+      amount: { value: pack === 10 ? '99.00' : '399.00', currency: 'RUB' },
+      metadata: { orderId: 'aipack_test', userId: USER_ID, kind: 'ai_pack', pack: String(pack) },
+    }));
+    expect(mockPrisma.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: { aiCredits: { increment: pack } },
+    }));
   });
 
-  // ─── 5. Duplicate event → idempotent skip ──────────────────────────
-  describe('Duplicate event (idempotency)', () => {
-    it('should skip already-processed event', async () => {
-      // Simulate unique violation on create (event already exists).
-      // The code checks: err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002'
-      const { Prisma } = await import('@prisma/client');
-      const uniqueError = new Prisma.PrismaClientKnownRequestError(
-        'Unique constraint failed',
-        { code: 'P2002', clientVersion: '6.0.0' },
-      );
-      mockPrisma.paymentEvent.create.mockRejectedValue(uniqueError);
-      mockPrisma.paymentEvent.findUnique.mockResolvedValue({
-        provider: 'prodamus',
-        providerEventId: PAYMENT_ID,
-        status: 'PROCESSED',
-        updatedAt: new Date(),
-      });
-
-      const body = signedBody({
-        order_id: SUB_ID,
-        payment_status: 'success',
-        payment_id: PAYMENT_ID,
-        sum: '386.00',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      // No subscription update should happen for duplicates
-      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-    });
+  it('rejects a wrong amount without granting access', async () => {
+    await expect(processSucceededPayment(makePayment({ amount: { value: '1.00', currency: 'RUB' } })))
+      .rejects.toThrow('YOOKASSA_AMOUNT_OR_PLAN_MISMATCH');
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
-  // ─── 6. Amount mismatch → reject ───────────────────────────────────
-  describe('Amount mismatch', () => {
-    it('should reject PRO payment with wrong amount', async () => {
-      const sub = makeSub();
-      mockPrisma.subscription.findUnique.mockResolvedValue(sub);
-
-      const body = signedBody({
-        order_id: SUB_ID,
-        payment_status: 'success',
-        payment_id: 'pay_wrong_amount',
-        sum: '1.00',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      // No subscription activation
-      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-      // PaymentEvent should be marked with amount_mismatch note
-      expect(mockPrisma.paymentEvent.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            status: 'PROCESSED',
-            lastError: 'ignored_amount_mismatch',
-          }),
-        }),
-      );
-    });
-
-    it('should reject AI pack payment with wrong amount', async () => {
-      mockPrisma.user.findUnique.mockResolvedValue({
-        id: 'testuser',
-        email: 'test@example.com',
-      });
-
-      const body = signedBody({
-        order_id: 'aipack_testuser_10_1234567890',
-        payment_status: 'success',
-        payment_id: 'pay_ai_wrong',
-        sum: '50.00', // expected 99
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      // No AI credits should be added
-      expect(mockPrisma.user.update).not.toHaveBeenCalled();
-    });
+  it('does not process a duplicate webhook', async () => {
+    mockPrisma.paymentEvent.create.mockRejectedValue(new Prisma.PrismaClientKnownRequestError(
+      'Unique constraint failed',
+      { code: 'P2002', clientVersion: '6.0.0' },
+    ));
+    mockPrisma.paymentEvent.findUnique.mockResolvedValue({ status: 'PROCESSED', updatedAt: new Date() });
+    const res = await request(createTestApp())
+      .post('/api/billing/webhook')
+      .send({ event: 'payment.succeeded', object: { id: PAYMENT_ID } });
+    expect(res.status).toBe(200);
+    expect(mockPrisma.$transaction).not.toHaveBeenCalled();
   });
 
-  // ─── 7. CANCELLED + expired → cleanup downgrade ────────────────────
-  describe('CANCELLED + expired cleanup', () => {
-    it('cleanup.ts should query CANCELLED and PAST_DUE subscriptions alongside ACTIVE', () => {
-      // Verify the fix is in place by reading cleanup.ts source directly.
-      const cleanupPath = path.resolve(__dirname, '../services/cleanup.ts');
-      const cleanupSource = readFileSync(cleanupPath, 'utf-8');
+  it('verifies webhook payment through the API before fulfillment', async () => {
+    const res = await request(createTestApp())
+      .post('/api/billing/webhook')
+      .send({ event: 'payment.succeeded', object: { id: PAYMENT_ID } });
+    expect(res.status).toBe(200);
+    expect(getYooKassaPayment).toHaveBeenCalledWith(PAYMENT_ID);
+    expect(mockPrisma.paymentEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ provider: 'yookassa', providerEventId: PAYMENT_ID }),
+    }));
+  });
+});
 
-      // Verify the expired subscription query includes CANCELLED
-      expect(cleanupSource).toContain('CANCELLED');
-      expect(cleanupSource).toMatch(/status.*in.*ACTIVE/s);
-      expect(cleanupSource).toMatch(/status.*in.*CANCELLED/s);
-    });
+describe('Cancellation and renewals', () => {
+  it('cancels auto-renew but preserves the paid period', async () => {
+    const currentPeriodEnd = new Date('2027-01-01T00:00:00Z');
+    mockPrisma.subscription.findUnique.mockResolvedValue(makeSub({ status: 'ACTIVE', currentPeriodEnd, autoRenew: true }));
+    mockPrisma.subscription.update.mockImplementation(async ({ data }) => ({
+      ...makeSub({ status: 'ACTIVE', currentPeriodEnd, autoRenew: true }),
+      ...data,
+    }));
+    const res = await request(createTestApp()).post('/api/billing/cancel').send({});
+    expect(res.status).toBe(200);
+    expect(res.body.currentPeriodEnd).toBe(currentPeriodEnd.toISOString());
+    expect(mockPrisma.subscription.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.not.objectContaining({ currentPeriodEnd }),
+    }));
+    expect(mockPrisma.subscription.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ autoRenew: false, yookassaPaymentMethodId: null, status: 'CANCELLED' }),
+    }));
   });
 
-  // ─── 8. Non-success status → ignored gracefully ────────────────────
-  describe('Non-success payment status', () => {
-    it('should return 200 and skip non-success status', async () => {
-      const body = signedBody({
-        order_id: SUB_ID,
-        payment_status: 'pending',
-        payment_id: 'pay_pending',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-    });
+  it('stops renewals when the user revokes permission', async () => {
+    mockPrisma.subscription.findUnique.mockResolvedValue(makeSub({
+      autoRenew: true,
+      renewalAttempts: 1,
+      renewalPaymentId: PAYMENT_ID,
+      yookassaPaymentMethodId: 'pm_saved',
+      renewalConsentAt: new Date(),
+    }));
+    const recorded = await processCanceledPayment(makePayment({
+      status: 'canceled',
+      paid: false,
+      metadata: { orderId: SUB_ID, userId: USER_ID, kind: 'subscription', period: '1', recurring: 'true' },
+      cancellation_details: { reason: 'permission_revoked' },
+    }));
+    expect(recorded).toBe(true);
+    expect(mockPrisma.subscription.update).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ autoRenew: false, yookassaPaymentMethodId: null, renewalConsentAt: null }),
+    }));
   });
 
-  // ─── 9. Unknown subscription → skip ────────────────────────────────
-  describe('Unknown subscription', () => {
-    it('should return 200 and skip when subscription not found', async () => {
-      mockPrisma.subscription.findUnique.mockResolvedValue(null);
-
-      const body = signedBody({
-        order_id: 'unknown_sub_id',
-        payment_status: 'success',
-        payment_id: 'pay_unknown',
-        sum: '386.00',
-      });
-
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      expect(mockPrisma.$transaction).not.toHaveBeenCalled();
-      expect(mockPrisma.paymentEvent.update).toHaveBeenCalledWith(
-        expect.objectContaining({
-          data: expect.objectContaining({
-            lastError: 'ignored_unknown_subscription',
-          }),
-        }),
-      );
+  it('charges a due subscription with its saved method and chosen period', async () => {
+    const renewal = makeSub({
+      status: 'ACTIVE',
+      autoRenew: true,
+      billingPeriod: 3,
+      currentPeriodEnd: new Date(Date.now() - 1000),
+      renewalAttempts: 1,
+      renewalConsentAt: new Date(),
+      renewalIdempotencyKey: 'renewal:test:1',
+      yookassaPaymentMethodId: 'pm_saved',
     });
+    mockPrisma.subscription.findMany.mockResolvedValue([renewal]);
+    mockPrisma.subscription.findUnique.mockResolvedValue(renewal);
+    vi.mocked(createYooKassaPayment).mockResolvedValue(makePayment({
+      amount: { value: BILLING_PERIODS[3].total.toFixed(2), currency: 'RUB' },
+      metadata: { orderId: SUB_ID, userId: USER_ID, kind: 'subscription', period: '3', recurring: 'true' },
+      payment_method: { id: 'pm_saved', saved: true },
+    }));
+    const result = await processDueRenewals(new Date());
+    expect(result.charged).toBe(1);
+    expect(createYooKassaPayment).toHaveBeenCalledWith(expect.objectContaining({
+      amountRub: BILLING_PERIODS[3].total,
+      paymentMethodId: 'pm_saved',
+      idempotencyKey: 'renewal:test:1',
+    }));
   });
 
-  // ─── 10. Signature via body.sign field ──────────────────────────────
-  describe('Signature via body field', () => {
-    it('should accept signature from body.sign field when header absent', async () => {
-      const sub = makeSub();
-      mockPrisma.subscription.findUnique.mockResolvedValue(sub);
-
-      const bodyData = {
-        order_id: SUB_ID,
-        payment_status: 'success',
-        payment_id: 'pay_bodysign',
-        sum: '386.00',
-      };
-      const body = signedBody(bodyData);
-
-      // Send without Sign header — signature is in body.sign
-      const res = await request(app)
-        .post('/api/billing/webhook')
-        .send(body);
-
-      expect(res.status).toBe(200);
-      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
-    });
+  it('does not charge when recurring is disabled', async () => {
+    Object.assign(config.yookassa, { recurringEnabled: false });
+    const result = await processDueRenewals(new Date());
+    expect(result).toEqual({ charged: 0, failed: 0, pending: 0, errors: 0 });
+    expect(createYooKassaPayment).not.toHaveBeenCalled();
   });
 });

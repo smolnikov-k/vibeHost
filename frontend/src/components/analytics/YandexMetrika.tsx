@@ -10,17 +10,17 @@ export function YandexMetrika() {
   const [enabled, setEnabled] = useState(false);
 
   useEffect(() => {
-    setEnabled(getStoredCookieConsent() === 'accepted');
+    setEnabled(getStoredCookieConsent() !== 'rejected');
 
     const onStorage = (event: StorageEvent) => {
       if (event.key === COOKIE_CONSENT_KEY) {
-        setEnabled(event.newValue === 'accepted');
+        setEnabled(event.newValue !== 'rejected');
       }
     };
 
     const onConsentChanged = (event: Event) => {
       const detail = (event as CustomEvent<{ consent?: string }>).detail;
-      setEnabled(detail?.consent === 'accepted');
+      setEnabled(detail?.consent !== 'rejected');
     };
 
     window.addEventListener('storage', onStorage);

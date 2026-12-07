@@ -144,7 +144,7 @@ export function Pricing() {
               {selectedPeriod > 1 && (
                 <div className="mt-1.5 flex items-center gap-2">
                   <span className="text-sm text-gray-400 dark:text-gray-400 line-through">386 {'\u20BD'}/мес</span>
-                  <span className="text-xs font-semibold text-white bg-emerald-500 px-1.5 py-0.5 rounded">
+                  <span className="text-xs font-semibold text-white bg-emerald-700 px-1.5 py-0.5 rounded">
                     -{proInfo.discount}%
                   </span>
                 </div>
@@ -167,7 +167,7 @@ export function Pricing() {
 
             <Link
               href="/register?plan=pro"
-              className="block w-full text-center py-3 rounded-xl font-semibold transition-all bg-emerald-500 text-white hover:bg-emerald-600 shadow-md shadow-emerald-500/20 hover:shadow-lg hover:-translate-y-0.5"
+              className="block w-full text-center py-3 rounded-xl font-semibold transition-all bg-emerald-700 text-white hover:bg-emerald-600 shadow-md shadow-emerald-500/20 hover:shadow-lg hover:-translate-y-0.5"
             >
               Подключить PRO
             </Link>

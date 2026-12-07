@@ -14,6 +14,7 @@ import unsubscribeRoutes from '../routes/unsubscribe';
 import { siteAuthHandler, siteContextGet, siteGateGet, siteGatePost } from '../routes/site-gate';
 import editRoutes, { publicPatchesRouter as publicPatchesRoutes } from '../routes/edit';
 import blogRoutes from '../routes/blog';
+import supportRoutes from '../routes/support';
 
 type AppInstance = ReturnType<typeof express>;
 
@@ -21,7 +22,7 @@ export function registerPublicRoutes(app: AppInstance): void {
   app.use('/api', healthRoutes);
   app.use('/api', slugRoutes);
   app.use('/api', pixelRoutes);
-  app.post('/api/track', apiLimiter, publicTrackRouter);
+  app.use('/api/track', publicTrackRouter);
   app.use('/api', publicAssetRoutes);
   app.get('/api/site-context', apiLimiter, siteContextGet);
   app.use('/api/forms', apiLimiter, formsRoutes);
@@ -30,6 +31,8 @@ export function registerPublicRoutes(app: AppInstance): void {
   app.use('/api/gallery', apiLimiter, galleryRoutes);
   app.use('/api/blog', apiLimiter, blogRoutes);
   app.get('/api/unsubscribe', apiLimiter, unsubscribeRoutes);
+  // Web support chat: visitors and logged-in users alike; optionalAuth attaches userId when present
+  app.use('/api/support', apiLimiter, optionalAuth, supportRoutes);
   // Auth: per-endpoint limiters applied inside authRoutes; apiLimiter here protects /me and reads
   app.use('/api/auth', apiLimiter, optionalAuth, authRoutes);
   app.get('/api/site-auth', siteAuthHandler);

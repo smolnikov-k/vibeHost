@@ -6,6 +6,7 @@ import { AuthRequest } from '../middleware/auth';
 import { config } from '../config';
 import logger from '../services/logger';
 import { provisionDomain, deprovisionDomain } from '../services/domain-provision';
+import { isProtectedBrandHost, MAX_UNVERIFIED_DOMAINS_PER_USER, UNVERIFIED_DOMAIN_TTL_DAYS } from '../lib/domain-protection';
 
 const router = Router();
 
@@ -34,7 +35,14 @@ router.post('/', async (req: AuthRequest, res: Response) => {
       return;
     }
 
-    const hostnameClean = hostname.toLowerCase().trim();
+    const hostnameClean = String(hostname)
+      .toLowerCase()
+      .trim()
+      .replace(/^https?:\/\//, '')
+      .replace(/[\/?#].*$/, '')
+      .replace(/:\d+$/, '')
+      .replace(/\.+$/, '')
+      .replace(/^www\./, '');
     if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$/.test(hostnameClean)) {
       res.status(400).json({ error: 'Некорректный формат домена' });
       return;
@@ -53,6 +61,37 @@ router.post('/', async (req: AuthRequest, res: Response) => {
       res.status(404).json({ error: 'Проект не найден' });
       return;
     }
+
+    // Anti-squatting: protected brand hostnames cannot be registered
+    if (isProtectedBrandHost(hostnameClean)) {
+      logger.warn('Domain registration rejected — protected brand', {
+        userId: req.userId, hostname: hostnameClean,
+      });
+      res.status(403).json({
+        error: 'Этот домен принадлежит известному бренду и не может быть зарезервирован у нас. Если вы — правообладатель, напишите на admin@hostingvibe.ru с подтверждением прав.',
+        code: 'PROTECTED_BRAND',
+      });
+      return;
+    }
+
+    // Anti-squatting: per-user quota on unverified domains (lock-up prevention)
+    const unverifiedCount = await prisma.domain.count({
+      where: { userId: req.userId, verified: false },
+    });
+    if (unverifiedCount >= MAX_UNVERIFIED_DOMAINS_PER_USER) {
+      res.status(429).json({
+        error: `Лимит неподтверждённых доменов (${MAX_UNVERIFIED_DOMAINS_PER_USER}) исчерпан. Подтвердите DNS у уже добавленных или удалите ненужные.`,
+        code: 'UNVERIFIED_QUOTA_EXCEEDED',
+      });
+      return;
+    }
+
+    // Anti-squatting: expire stale unverified domains so they free up after TTL_DAYS
+    // (we delete them eagerly here so the lookup below is consistent)
+    const expiry = new Date(Date.now() - UNVERIFIED_DOMAIN_TTL_DAYS * 24 * 60 * 60 * 1000);
+    await prisma.domain.deleteMany({
+      where: { verified: false, createdAt: { lt: expiry } },
+    });
 
     const existing = await prisma.domain.findUnique({ where: { hostname: hostnameClean } });
     if (existing) {
@@ -172,7 +211,7 @@ router.post('/:id/verify', async (req: AuthRequest, res: Response) => {
           userMessage += ' Превышен лимит запросов к Let\'s Encrypt. Подождите 1 час и попробуйте снова.';
         } else if (rawError.includes('connection refused') || rawError.includes('timeout')) {
           userMessage += ' Сервер временно недоступен. Попробуйте через несколько минут.';
-        } else if (rawError.includes('не указывает')) {
+        } else if (rawError.includes('не указывает') || rawError.includes('AAAA-запись')) {
           userMessage += ` ${rawError}`;
         } else {
           userMessage += ' Нажмите «Повторить SSL» чтобы попробовать снова.';

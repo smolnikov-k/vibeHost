@@ -164,7 +164,7 @@ export function AiPageContent() {
                 key={i}
                 className="relative bg-white dark:bg-gray-900 rounded-2xl p-6 border border-gray-100 dark:border-gray-700 shadow-sm hover:shadow-md transition-shadow group"
               >
-                <div className="absolute -top-3 -left-3 w-7 h-7 rounded-full bg-emerald-500 text-white text-xs font-bold flex items-center justify-center shadow-md">
+                <div className="absolute -top-3 -left-3 w-7 h-7 rounded-full bg-emerald-700 text-white text-xs font-bold flex items-center justify-center shadow-md">
                   {i + 1}
                 </div>
 

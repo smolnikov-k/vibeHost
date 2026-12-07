@@ -120,7 +120,7 @@ export function Header() {
             </Link>
             <Link
               href="/register"
-              className="text-sm font-medium px-4 py-2 rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 transition-colors shadow-sm dark:shadow-gray-900/20"
+              className="text-sm font-medium px-4 py-2 rounded-lg bg-emerald-700 text-white hover:bg-emerald-600 transition-colors shadow-sm dark:shadow-gray-900/20"
             >
               Начать бесплатно
             </Link>
@@ -151,7 +151,7 @@ export function Header() {
             <Link
               href="/register"
               onClick={() => setMobileOpen(false)}
-              className="block text-center mt-4 text-sm font-medium px-4 py-3 rounded-lg bg-emerald-500 text-white hover:bg-emerald-600 transition-colors"
+              className="block text-center mt-4 text-sm font-medium px-4 py-3 rounded-lg bg-emerald-700 text-white hover:bg-emerald-600 transition-colors"
             >
               Начать бесплатно
             </Link>

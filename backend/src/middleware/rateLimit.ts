@@ -1,8 +1,11 @@
+import { Request } from 'express';
 import rateLimit from 'express-rate-limit';
 import { RedisStore } from 'rate-limit-redis';
 import { createClient } from 'redis';
 import { config } from '../config';
+import { prisma } from '../lib/prisma';
 import logger from '../services/logger';
+import type { AuthRequest } from './auth';
 
 export let redisClient: ReturnType<typeof createClient> | undefined;
 export let redisReady = false;
@@ -76,11 +79,60 @@ export const siteGateLimiter = createLimiter({
   legacyHeaders: false,
 });
 
+export const DEPLOY_LIMIT_FREE = 5;
+export const DEPLOY_LIMIT_PRO = 30;
+export const DEPLOY_LIMIT_ADMIN = 100;
+
+interface DeployRateLimitRequest extends AuthRequest {
+  _deployPlan?: 'FREE' | 'PRO' | 'ADMIN';
+}
+
 export const deployLimiter = createLimiter({
   prefix: 'rl:deploy:',
   windowMs: 60 * 60 * 1000, // 1 hour
-  max: 5,
-  message: { error: 'Лимит деплоев: 5 в час. Попробуйте позже.' },
+  limit: async (req: Request): Promise<number> => {
+    const authReq = req as DeployRateLimitRequest;
+    if (!authReq.userId) {
+      authReq._deployPlan = 'FREE';
+      return DEPLOY_LIMIT_FREE;
+    }
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: authReq.userId },
+        select: { plan: true, isAdmin: true },
+      });
+      if (user?.isAdmin) {
+        authReq._deployPlan = 'ADMIN';
+        return DEPLOY_LIMIT_ADMIN;
+      }
+      if (user?.plan === 'PRO') {
+        authReq._deployPlan = 'PRO';
+        return DEPLOY_LIMIT_PRO;
+      }
+    } catch (err) {
+      logger.warn('deployLimiter plan lookup failed, using FREE limit', {
+        userId: authReq.userId,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+    authReq._deployPlan = 'FREE';
+    return DEPLOY_LIMIT_FREE;
+  },
+  keyGenerator: (req: Request): string => {
+    const authReq = req as AuthRequest;
+    return authReq.userId ? `user:${authReq.userId}` : (req.ip || 'unknown');
+  },
+  skipFailedRequests: true,
+  message: (req: Request) => {
+    const plan = (req as DeployRateLimitRequest)._deployPlan;
+    if (plan === 'ADMIN') {
+      return { error: 'Лимит деплоев: 100 в час. Попробуйте позже.' };
+    }
+    if (plan === 'PRO') {
+      return { error: 'Лимит деплоев PRO: 30 в час. Попробуйте позже.' };
+    }
+    return { error: 'Лимит деплоев на бесплатном тарифе: 5 в час. Перейдите на PRO (до 30 в час) или попробуйте позже.' };
+  },
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -139,11 +191,33 @@ export const formSubmissionLimiter = createLimiter({
   legacyHeaders: false,
 });
 
+export const supportMessageLimiter = createLimiter({
+  prefix: 'rl:support:',
+  windowMs: 10 * 60 * 1000, // 10 min
+  max: 30,
+  message: { error: 'Слишком много сообщений. Подождите несколько минут или напишите в Telegram: @suuportvibebot' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 export const likeLimiter = createLimiter({
   prefix: 'rl:like:',
   windowMs: 60 * 1000, // 1 min
   max: 20,
   message: { error: 'Слишком много лайков. Попробуйте через минуту.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+export const ameliChatLimiter = createLimiter({
+  prefix: 'rl:ameli-chat:',
+  windowMs: 10 * 60 * 1000, // 10 min
+  max: 20,
+  keyGenerator: (req: Request): string => {
+    const authReq = req as AuthRequest;
+    return authReq.userId ? `user:${authReq.userId}` : (req.ip || 'unknown');
+  },
+  message: { error: 'Слишком много запросов к Ameli. Подождите пару минут.' },
   standardHeaders: true,
   legacyHeaders: false,
 });
