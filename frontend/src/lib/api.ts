@@ -171,6 +171,21 @@ class ApiClient {
     });
   }
 
+  async getProjectRedirects(id: string) {
+    return this.fetch<{
+      content: string;
+      rules: Array<{ source: string; target: string; status: 301 | 302; line: number }>;
+      errors: Array<{ line: number; message: string }>;
+    }>(`/projects/${id}/redirects`);
+  }
+
+  async updateProjectRedirects(id: string, content: string) {
+    return this.fetch<{ message: string; content: string; rulesCount: number }>(`/projects/${id}/redirects`, {
+      method: 'PUT',
+      body: JSON.stringify({ content }),
+    });
+  }
+
   async deleteProject(id: string) {
     return this.fetch(`/projects/${id}`, { method: 'DELETE' });
   }

@@ -5,6 +5,8 @@ import { getPlanLimits } from '../utils/limits';
 import { config } from '../config';
 import { resolveSafeChildDir } from '../utils/safe-fs';
 import { setNginxPermissions, gitCloneShallow } from '../utils/shell';
+import { carryForwardRedirectsIfMissing, syncProjectRedirects } from './redirects.service';
+import logger from './logger';
 import { cleanupOldBackups, injectVibeAnalyticsScript, injectVibeFormsScript, injectVibePatchesScript, injectYandexMetrika } from './deploy.service';
 
 /**
@@ -104,6 +106,7 @@ export async function processGithubDeploy(
     }
 
     const siteDir = resolveSafeChildDir(config.sitesDir, project.slug);
+    carryForwardRedirectsIfMissing(siteDir, deployRoot);
 
     // Backup old version before replacing (all plans)
     if (fs.existsSync(siteDir)) {
@@ -129,6 +132,7 @@ export async function processGithubDeploy(
 
     // Set permissions for Nginx (safe — no shell interpolation)
     try { setNginxPermissions(siteDir); } catch { /* non-critical */ }
+    try { syncProjectRedirects(project.slug, siteDir); } catch (err) { logger.warn('syncProjectRedirects failed', { slug: project.slug, error: err instanceof Error ? err.message : String(err) }); }
 
     // Mark previous deployments as superseded
     await prisma.deployment.updateMany({

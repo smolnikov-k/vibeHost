@@ -3,6 +3,7 @@ import path from 'path';
 import { prisma } from '../lib/prisma';
 import { config } from '../config';
 import { setNginxPermissions } from '../utils/shell';
+import { syncProjectRedirects } from './redirects.service';
 import logger from './logger';
 
 export interface ReconcileResult {
@@ -57,6 +58,11 @@ export function restoreSiteFromBackup(slug: string, version: number): boolean {
   fs.renameSync(tmpDir, siteDir);
   try {
     setNginxPermissions(siteDir);
+  } catch {
+    /* non-critical */
+  }
+  try {
+    syncProjectRedirects(slug, siteDir);
   } catch {
     /* non-critical */
   }

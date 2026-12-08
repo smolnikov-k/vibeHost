@@ -145,6 +145,9 @@ server {
     include /etc/letsencrypt/options-ssl-nginx.conf;
     ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
 
+    set $vibe_site_slug "${slug}";
+    include /etc/nginx/snippets/vibe-site-redirects.conf;
+
     # Password protection via auth_request
     auth_request /___auth;
     error_page 401 = @password_gate;

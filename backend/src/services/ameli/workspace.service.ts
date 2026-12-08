@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma';
 import { config } from '../../config';
 import { getPlanLimits } from '../../utils/limits';
 import { setNginxPermissions } from '../../utils/shell';
+import { carryForwardRedirectsIfMissing, syncProjectRedirects } from '../redirects.service';
 import { resolveSafeChildDir } from '../../utils/safe-fs';
 import { acquireProjectOperationLock } from '../project-operation-lock';
 import {
@@ -21,6 +22,8 @@ export const ALLOWED_TEXT_EXTENSIONS = new Set([
   '.html', '.htm', '.css', '.js', '.mjs', '.json',
   '.svg', '.xml', '.txt', '.md', '.webmanifest', '.csv',
 ]);
+
+export const ALLOWED_TEXT_FILENAMES = new Set(['_redirects']);
 
 const MAX_READ_BYTES = 40 * 1024;
 const MAX_LIST_ENTRIES = 500;
@@ -61,7 +64,8 @@ export function resolveWorkspacePath(draftDir: string, relPath: string, opts?: {
   if (config.forbiddenExtensions.includes(ext)) {
     throw new Error(`Запрещённый тип файла: ${ext}`);
   }
-  if (!opts?.allowNonText && !ALLOWED_TEXT_EXTENSIONS.has(ext)) {
+  const baseName = path.basename(resolved);
+  if (!opts?.allowNonText && !ALLOWED_TEXT_EXTENSIONS.has(ext) && !ALLOWED_TEXT_FILENAMES.has(baseName)) {
     throw new Error(`Расширение ${ext || 'без расширения'} не поддерживается для текстового редактирования`);
   }
 
@@ -354,6 +358,7 @@ export async function publishDraft(projectId: string, userId: string): Promise<{
     copyDirNoSymlinks(draftDir, stagingDir);
 
     const siteDir = resolveSafeChildDir(config.sitesDir, project.slug);
+    carryForwardRedirectsIfMissing(siteDir, stagingDir);
     if (fs.existsSync(siteDir)) {
       const backupDir = path.join(config.backupsDir, project.slug, `v${project.currentVersion}`);
       if (!fs.existsSync(backupDir)) {
@@ -373,6 +378,7 @@ export async function publishDraft(projectId: string, userId: string): Promise<{
       try { injectYandexMetrika(siteDir, project.metrikaId); } catch {}
     }
     try { setNginxPermissions(siteDir); } catch {}
+    try { syncProjectRedirects(project.slug, siteDir); } catch (err) { logger.warn('syncProjectRedirects failed', { slug: project.slug, error: err instanceof Error ? err.message : String(err) }); }
 
     const newVersion = project.currentVersion + 1;
     const deployment = await prisma.$transaction(async (tx) => {

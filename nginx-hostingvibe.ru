@@ -3,6 +3,22 @@ map $host $vibe_canonical_host {
     include /etc/nginx/conf.d/vibe-canonical-hosts.map;
 }
 
+# /etc/nginx/conf.d/00-vibe-map-hash.conf (loaded before any map):
+#   map_hash_bucket_size 256;
+#   map_hash_max_size 16384;
+# /etc/nginx/conf.d/vibe-redirects.conf:
+map $request_uri $vibe_req_path {
+    ~^(?<p>[^?]*) $p;
+}
+map "$vibe_site_slug:$vibe_req_path" $vibe_redirect_301 {
+    default "";
+    include /etc/nginx/vibe-redirects/*_301.map;
+}
+map "$vibe_site_slug:$vibe_req_path" $vibe_redirect_302 {
+    default "";
+    include /etc/nginx/vibe-redirects/*_302.map;
+}
+
 # VibeHosting — Main site HTTP → HTTPS redirect
 server {
     listen 80;
@@ -161,6 +177,10 @@ server {
     if ($slug ~* ^(www|api|admin|app|mail|ftp|static|cdn|billing|support|help|blog|docs|status|gallery|dashboard)$) {
         return 301 https://hostingvibe.ru;
     }
+
+    # Per-site _redirects (snippet /etc/nginx/snippets/vibe-site-redirects.conf)
+    set $vibe_site_slug $slug;
+    include /etc/nginx/snippets/vibe-site-redirects.conf;
 
     # Password protection via auth_request
     auth_request /___auth;

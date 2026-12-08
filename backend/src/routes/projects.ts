@@ -8,8 +8,11 @@ import bcrypt from 'bcrypt';
 import QRCode from 'qrcode';
 import { AuthRequest } from '../middleware/auth';
 import { validateSlug } from '../utils/slug';
+import { resolveSafeChildDir } from '../utils/safe-fs';
 import { getPlanLimits } from '../utils/limits';
 import { deleteProjectFiles } from '../services/deploy.service';
+import { parseRedirectsFile, syncProjectRedirects, REDIRECTS_FILENAME } from '../services/redirects.service';
+import { getDraftDir } from '../services/ameli/workspace.service';
 import { config } from '../config';
 import logger from '../services/logger';
 
@@ -335,6 +338,101 @@ router.get('/:id/qr', async (req: AuthRequest, res: Response) => {
   } catch (err) {
     logger.error('QR generation error:', err);
     res.status(500).json({ error: 'Ошибка генерации QR-кода' });
+  }
+});
+
+// Get project _redirects
+router.get('/:id/redirects', async (req: AuthRequest, res: Response) => {
+  try {
+    const projectId = req.params.id as string;
+    const project = await prisma.project.findFirst({
+      where: { id: projectId, userId: req.userId },
+      select: { id: true, slug: true },
+    });
+    if (!project) {
+      res.status(404).json({ error: 'Проект не найден' });
+      return;
+    }
+
+    const siteDir = resolveSafeChildDir(config.sitesDir, project.slug);
+    const redirectsPath = path.join(siteDir, REDIRECTS_FILENAME);
+    const content = fs.existsSync(redirectsPath) && fs.lstatSync(redirectsPath).isFile()
+      ? fs.readFileSync(redirectsPath, 'utf-8')
+      : '';
+    const parsed = parseRedirectsFile(content);
+    res.json({ content, rules: parsed.rules, errors: parsed.errors });
+  } catch (err) {
+    logger.error('Get redirects error:', err);
+    res.status(500).json({ error: 'Ошибка загрузки редиректов' });
+  }
+});
+
+// Update project _redirects
+router.put('/:id/redirects', async (req: AuthRequest, res: Response) => {
+  try {
+    const projectId = req.params.id as string;
+    const content = typeof req.body?.content === 'string' ? req.body.content : '';
+    const project = await prisma.project.findFirst({
+      where: { id: projectId, userId: req.userId },
+      select: { id: true, slug: true, currentVersion: true },
+    });
+    if (!project) {
+      res.status(404).json({ error: 'Проект не найден' });
+      return;
+    }
+
+    const parsed = parseRedirectsFile(content);
+    if (parsed.errors.length > 0) {
+      res.status(400).json({
+        error: `Ошибка в правилах редиректов (строка ${parsed.errors[0].line}: ${parsed.errors[0].message})`,
+        errors: parsed.errors,
+      });
+      return;
+    }
+
+    const siteDir = resolveSafeChildDir(config.sitesDir, project.slug);
+    if (!fs.existsSync(siteDir)) {
+      res.status(400).json({ error: 'Сначала задеплойте сайт, чтобы настроить серверные редиректы' });
+      return;
+    }
+
+    const redirectsPath = path.join(siteDir, REDIRECTS_FILENAME);
+    const normalized = content.replace(/\r\n/g, '\n').trim();
+    if (normalized.length === 0) {
+      if (fs.existsSync(redirectsPath)) fs.unlinkSync(redirectsPath);
+    } else {
+      fs.writeFileSync(redirectsPath, normalized + '\n', 'utf-8');
+    }
+
+    const backupDir = path.join(config.backupsDir, project.slug, `v${project.currentVersion}`);
+    if (fs.existsSync(backupDir)) {
+      const backupRedirects = path.join(backupDir, REDIRECTS_FILENAME);
+      if (normalized.length === 0) {
+        if (fs.existsSync(backupRedirects)) fs.unlinkSync(backupRedirects);
+      } else {
+        fs.writeFileSync(backupRedirects, normalized + '\n', 'utf-8');
+      }
+    }
+
+    const draftDir = getDraftDir(project.id);
+    if (fs.existsSync(draftDir)) {
+      const draftRedirects = path.join(draftDir, REDIRECTS_FILENAME);
+      if (normalized.length === 0) {
+        if (fs.existsSync(draftRedirects)) fs.unlinkSync(draftRedirects);
+      } else {
+        fs.writeFileSync(draftRedirects, normalized + '\n', 'utf-8');
+      }
+    }
+
+    const { rulesCount } = syncProjectRedirects(project.slug, siteDir);
+    res.json({
+      message: `Сохранено правил: ${rulesCount}`,
+      content: normalized.length === 0 ? '' : normalized + '\n',
+      rulesCount,
+    });
+  } catch (err) {
+    logger.error('Update redirects error:', err);
+    res.status(500).json({ error: 'Ошибка сохранения редиректов' });
   }
 });
 

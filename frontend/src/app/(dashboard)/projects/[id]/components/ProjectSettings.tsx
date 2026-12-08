@@ -1,8 +1,8 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import {
-  Settings2, Tag, Lock, BarChart3, Loader2, Save, Eye, EyeOff,
+  Settings2, Tag, Lock, BarChart3, Loader2, Save, Eye, EyeOff, ArrowRightLeft,
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { showToast } from '@/lib/toast';
@@ -24,6 +24,43 @@ export function ProjectSettings({ project, projectId, onReload, setError }: Proj
   const [metrikaId, setMetrikaId] = useState(project.metrikaId || '');
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
+  const [redirectsContent, setRedirectsContent] = useState('');
+  const [redirectsLoaded, setRedirectsLoaded] = useState(false);
+  const [redirectsSaving, setRedirectsSaving] = useState(false);
+  const [redirectsMsg, setRedirectsMsg] = useState('');
+  const [redirectsErr, setRedirectsErr] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    api.getProjectRedirects(projectId)
+      .then((res) => {
+        if (!active) return;
+        setRedirectsContent(res.content || '');
+        setRedirectsLoaded(true);
+      })
+      .catch(() => {
+        if (active) setRedirectsLoaded(true);
+      });
+    return () => { active = false; };
+  }, [projectId]);
+
+  const handleSaveRedirects = async () => {
+    setRedirectsSaving(true);
+    setRedirectsMsg('');
+    setRedirectsErr('');
+    try {
+      const res = await api.updateProjectRedirects(projectId, redirectsContent);
+      setRedirectsContent(res.content);
+      setRedirectsMsg(res.message);
+      showToast(res.message, 'success');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Ошибка сохранения редиректов';
+      setRedirectsErr(msg);
+      showToast(msg, 'error');
+    } finally {
+      setRedirectsSaving(false);
+    }
+  };
 
   const handleSaveSettings = async () => {
     setSaving(true);
@@ -62,7 +99,8 @@ export function ProjectSettings({ project, projectId, onReload, setError }: Proj
   };
 
   return (
-    <div className="mt-6 bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-6">
+    <div className="space-y-6 mt-6">
+    <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-6">
       <h2 className="text-base font-semibold text-gray-900 dark:text-white mb-4 flex items-center gap-2">
         <Settings2 className="w-4 h-4 text-gray-400" />
         Настройки
@@ -193,6 +231,43 @@ export function ProjectSettings({ project, projectId, onReload, setError }: Proj
           {saveMsg && <span className="text-xs text-emerald-600 dark:text-emerald-400">{saveMsg}</span>}
         </div>
       </div>
+    </div>
+
+    <div className="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-700 shadow-sm p-6">
+      <div className="flex items-center justify-between gap-2 mb-3">
+        <div className="flex items-center gap-2">
+          <ArrowRightLeft className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+          <h3 className="text-base font-semibold text-gray-900 dark:text-white">Серверные редиректы (_redirects)</h3>
+        </div>
+        <span className="text-xs text-gray-400">HTTP 301 / 302 через Nginx</span>
+      </div>
+      <p className="text-xs text-gray-500 dark:text-gray-400 mb-3">
+        По одному правилу на строку: <code className="font-mono bg-gray-100 dark:bg-gray-800 px-1 py-0.5 rounded">/old-page.html /new-page/ 301</code>.
+        Параметры запроса (<code className="font-mono">?utm_...</code>) сохраняются автоматически.
+      </p>
+      <textarea
+        value={redirectsContent}
+        onChange={(e) => setRedirectsContent(e.target.value)}
+        placeholder="/old.html /new/ 301&#10;/blog/index.html /blog/ 301"
+        rows={8}
+        disabled={!redirectsLoaded || redirectsSaving}
+        className="w-full px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500"
+      />
+      {redirectsErr && (
+        <p className="text-xs text-red-600 dark:text-red-400 mt-2">{redirectsErr}</p>
+      )}
+      <div className="flex items-center gap-3 mt-3">
+        <button
+          onClick={handleSaveRedirects}
+          disabled={!redirectsLoaded || redirectsSaving}
+          className="flex items-center gap-2 px-4 py-2 rounded-lg bg-emerald-700 text-white text-sm font-medium hover:bg-emerald-600 disabled:opacity-50 transition-colors"
+        >
+          {redirectsSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+          Сохранить редиректы
+        </button>
+        {redirectsMsg && <span className="text-xs text-emerald-600 dark:text-emerald-400">{redirectsMsg}</span>}
+      </div>
+    </div>
     </div>
   );
 }

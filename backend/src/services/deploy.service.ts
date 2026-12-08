@@ -9,6 +9,7 @@ import { config } from '../config';
 import { sendDeployNotification } from './email.service';
 import { sendEmailOnce } from './email-events.service';
 import { setNginxPermissions } from '../utils/shell';
+import { carryForwardRedirectsIfMissing, syncProjectRedirects, removeProjectRedirects } from './redirects.service';
 import { resolveSafeChildDir, safeRemoveChildDir } from '../utils/safe-fs';
 import logger from './logger';
 
@@ -414,6 +415,7 @@ export async function processDeploy(deploymentId: string): Promise<void> {
 
     // Atomic swap
     const siteDir = resolveSafeChildDir(config.sitesDir, project.slug);
+    carryForwardRedirectsIfMissing(siteDir, deployDir);
 
     // Backup old version before replacing (all plans)
     if (fs.existsSync(siteDir)) {
@@ -447,6 +449,7 @@ export async function processDeploy(deploymentId: string): Promise<void> {
 
     // Set permissions for Nginx (safe — no shell interpolation)
     try { setNginxPermissions(siteDir); } catch { /* non-critical */ }
+    try { syncProjectRedirects(project.slug, siteDir); } catch (err) { logger.warn('syncProjectRedirects failed', { slug: project.slug, error: err instanceof Error ? err.message : String(err) }); }
 
     // Atomic: update deployment status, project, and recalculate storage in a single transaction
     await prisma.$transaction(async (tx) => {
@@ -693,6 +696,7 @@ export function injectVibeAnalyticsScript(dir: string, slug: string): void {
 }
 
 export function deleteProjectFiles(slug: string): void {
+  try { removeProjectRedirects(slug); } catch { /* non-critical */ }
   safeRemoveChildDir(config.sitesDir, slug);
   safeRemoveChildDir(config.backupsDir, slug);
 }

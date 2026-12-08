@@ -14,6 +14,7 @@ import { acquireProjectOperationLock } from '../services/project-operation-lock'
 import { config } from '../config';
 import { resolveSafeChildDir } from '../utils/safe-fs';
 import { setNginxPermissions } from '../utils/shell';
+import { syncProjectRedirects } from '../services/redirects.service';
 import logger from '../services/logger';
 
 const router = Router();
@@ -462,6 +463,7 @@ router.post('/:id/rollback', async (req: AuthRequest, res: Response) => {
 
     fs.renameSync(stagingDir, siteDir);
     try { setNginxPermissions(siteDir); } catch { /* non-critical */ }
+    try { syncProjectRedirects(project.slug, siteDir); } catch (err) { logger.warn('syncProjectRedirects failed on rollback', { slug: project.slug, error: err instanceof Error ? err.message : String(err) }); }
 
     // Mark all deployments as superseded, find the rollback target
     await prisma.deployment.updateMany({

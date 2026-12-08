@@ -78,7 +78,7 @@ const TOOLS = [
     type: 'function',
     function: {
       name: 'write_file',
-      description: 'Создать или полностью перезаписать текстовый файл черновика (.html, .css, .js, .json, .svg, .xml, .txt).',
+      description: 'Создать или полностью перезаписать текстовый файл черновика (.html, .css, .js, .json, .svg, .xml, .txt, _redirects).',
       parameters: {
         type: 'object',
         properties: {
@@ -153,7 +153,7 @@ const TOOLS = [
       parameters: {
         type: 'object',
         properties: {
-          filename: { type: 'string', description: 'Имя файла, например yandex_0123456789abcdef.html' },
+          filename: { type: 'string', description: 'Имя файла, например yandex_23362521327965a4.html' },
           content: { type: 'string', description: 'Содержимое HTML-файла подтверждения' },
         },
         required: ['filename', 'content'],
